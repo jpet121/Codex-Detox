@@ -19,7 +19,7 @@ class WorkflowTests(unittest.TestCase):
         self.project=self.root/'project';self.project.mkdir()
         self.home=self.root/'home';self.home.mkdir()
         self.env={k:v for k,v in os.environ.items() if not k.startswith('GIT_')}
-        self.env.update(HOME=str(self.home),USERPROFILE=str(self.home),CODEX_HOME=str(self.home/'.codex'),PYTHONDONTWRITEBYTECODE='1')
+        self.env.update(HOME=str(self.home),USERPROFILE=str(self.home),CODEX_HOME=str(self.home/'.codex'),PYTHONDONTWRITEBYTECODE='1',PYTHONIOENCODING='utf-8')
         self.run=Path(self.cli('detox','scan','--project',self.project).stdout.strip()).parent.name
         self.folder=self.home/'.codex/detox-runs'/self.run
 
@@ -28,7 +28,7 @@ class WorkflowTests(unittest.TestCase):
         if inject:
             entry='import detox,journal\n'+inject+'\ndetox.main()' if script=='detox' else 'import workflow,local_ops\n'+inject+'\nworkflow.main()'
             command=[sys.executable,'-B','-c','import sys,os;sys.path.insert(0,sys.argv.pop(1));'+entry,str(SCRIPTS)]
-        result=subprocess.run(command+list(map(str,args)),env=self.env,capture_output=True,text=True,cwd=cwd)
+        result=subprocess.run(command+list(map(str,args)),env=self.env,capture_output=True,text=True,encoding='utf-8',cwd=cwd)
         self.assertEqual(result.returncode==0,ok,(result.stdout,result.stderr))
         return result
 
@@ -206,6 +206,12 @@ else:sys.exit(5)
         result=subprocess.run([sys.executable,'-B','-c',code,str(SCRIPTS),str(target)],env=self.env,capture_output=True)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(target.stat().st_size,1048576)
+
+    def test_report_embeds_utf8_assets_exactly(self):
+        report=(self.folder/'report.html').read_text(encoding='utf-8')
+        for name in ['report.css','report.js']:
+            expected=(SCRIPTS.parent/'assets'/name).read_text(encoding='utf-8')
+            self.assertIn(expected,report)
 
     def test_offline_first_audit_and_missing_scope(self):
         self.assertFalse(list(self.project.iterdir()))

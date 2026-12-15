@@ -1,5 +1,8 @@
 # Codex-Detox
 
+Start with [the eight-step cleanup guide](codex-detox/START_HERE.md).
+Use Codex to follow the guide; keep terminal commands below as a technical reference.
+
 Point Codex at this folder and say “Detox my project at `<path>`.”
 Codex reads the [workflow](codex-detox/TASKER.md), audits five areas, and returns choices before making changes.
 Local files support offline work. Account operations require supported controls and fresh provider evidence.

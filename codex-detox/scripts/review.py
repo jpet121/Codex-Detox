@@ -17,9 +17,9 @@ def render(folder, findings):
     data = json.dumps({'run':folder.name,'revision':revision,'findings':findings},ensure_ascii=True)
     data = data.replace('<','\\u003c').replace('>','\\u003e').replace('&','\\u0026')
     template = (ASSETS/'report.html').read_text(encoding='utf-8')
-    template = template.replace('<!--STYLE-->', '<style>'+(ASSETS/'report.css').read_text()+'</style>')
+    template = template.replace('<!--STYLE-->', '<style>'+(ASSETS/'report.css').read_text(encoding='utf-8')+'</style>')
     template = template.replace('<!--DATA-->', '<script type="application/json" id="data">'+data+'</script>')
-    template = template.replace('<!--CODE-->', '<script>'+(ASSETS/'report.js').read_text()+'</script>')
+    template = template.replace('<!--CODE-->', '<script>'+(ASSETS/'report.js').read_text(encoding='utf-8')+'</script>')
     template = template.replace('<!--SUMMARY-->',html.escape('\n'.join(f["title"]+'\n'+f['detail'] for f in findings)))
     (folder/'report.html').write_text(template,encoding='utf-8')
 
