@@ -12,6 +12,7 @@ SCRIPT=Path(__file__).with_name('detox.py')
 
 
 def demonstrate(root):
+    root=root.resolve(strict=True)
     home,project=root/'Demo home',root/'Demo project'
     home.mkdir();project.mkdir()
     env={k:v for k,v in os.environ.items() if not k.startswith('GIT_')}

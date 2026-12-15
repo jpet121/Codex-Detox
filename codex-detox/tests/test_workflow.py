@@ -15,7 +15,7 @@ class WorkflowTests(unittest.TestCase):
     def setUp(self):
         temp=tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root=Path(temp.name)
+        self.root=Path(temp.name).resolve()
         self.project=self.root/'project';self.project.mkdir()
         self.home=self.root/'home';self.home.mkdir()
         self.env={k:v for k,v in os.environ.items() if not k.startswith('GIT_')}
