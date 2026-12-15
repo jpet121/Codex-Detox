@@ -1,4 +1,5 @@
-"""Private records, bounded reads and cooperative filesystem exclusion."""
+"""Read bounded files and guard private records and cooperative filesystem operations."""
+import argparse
 import ctypes
 import hashlib
 import json
@@ -21,6 +22,20 @@ RECORD_LIMIT=1048576
 LEGACY_RECEIPT_LIMIT=8388608
 
 
+def command_args(description, flags=None, commands=None, dest=argparse.SUPPRESS):
+    parser=argparse.ArgumentParser(description=description)
+    for name,options in (flags or {}).items():
+        parser.add_argument(name,**options)
+    if commands:
+        group=parser.add_subparsers(dest=dest,required=True)
+        for name,(callback,options) in commands.items():
+            command=group.add_parser(name)
+            command.set_defaults(callback=callback)
+            for flag,settings in options.items():
+                command.add_argument(flag,**settings)
+    return parser.parse_args()
+
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
@@ -29,11 +44,15 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def object_fields(value, schema=None):
+def object_fields(value, schema=None, **fields):
     if not isinstance(value,dict):
         raise ValueError('Expected a JSON object')
+    if isinstance(schema,str):
+        schema=dict.fromkeys(schema.split(),str)
     if schema is None:
+        require_equal(fields,{},'Typed fields require a schema')
         return
+    schema={**schema,**fields}
     if set(value)!=set(schema):
         raise ValueError('Unknown or missing object fields')
     for key,kind in schema.items():
@@ -78,7 +97,7 @@ def require_bound(value, maximum, message):
         raise ValueError(message)
 
 
-def observe_paths(expectations, reader, field=None):
+def observe_paths(expectations, reader, field=None, **options):
     result={}
     for role,(path,expected) in expectations.items():
         try:
@@ -86,7 +105,7 @@ def observe_paths(expectations, reader, field=None):
             if not path.exists():
                 result[role]='absent'
                 continue
-            actual=reader(path)
+            actual=reader(path,**options)
             if field is not None:
                 actual=actual[field]
             result[role]='match' if actual==expected else 'changed'
@@ -250,7 +269,7 @@ def file_lock(directory):
 
 @contextmanager
 def mutation_scope(receipt, targets):
-    """Pointers contain no status; the referenced receipt remains authoritative."""
+    """Read status from the referenced receipt; treat pointers only as locations."""
     keys = sorted({digest(p) if isinstance(p,tuple) else digest(os.path.normcase(os.path.abspath(p))) for p in targets})
     with ExitStack() as stack:
         for key in keys:
@@ -273,7 +292,7 @@ def require_finished(receipt, own):
 
 
 def fence(folder, own=None):
-    """Every compatibility entry observes the same pending host/mixed receipt."""
+    """Check the shared pending host/mixed receipt before compatibility operations."""
     pointer = folder / 'fence.json'
     if pointer.exists():
         require_finished(Path(load(pointer)['receipt']),own)

@@ -1,32 +1,23 @@
 # Codex-Detox
 
-Start with [the eight-step cleanup guide](codex-detox/START_HERE.md).
-Use Codex to follow the guide; keep terminal commands below as a technical reference.
+Start with [the eight-step cleanup workflow](codex-detox/START_HERE.md).
+Point Codex at this folder and name your target build, such as YouTube Transcripts:
 
-Point Codex at this folder and say “Detox my project at `<path>`.”
-Codex reads the [workflow](codex-detox/TASKER.md), audits five areas, and returns choices before making changes.
-Local files support offline work. Account operations require supported controls and fresh provider evidence.
+> Read TASKER.md. Audit my project at `<full project path>` with Codex Detox. Audit and report only.
 
-Use Python 3.11 or newer and an ordinary browser. Install Git for automatic repository ownership checks.
-The runtime uses Python's standard library. Node is needed only for JavaScript data tests.
-No server, daemon, subscription or Token Mods installation is required.
+![Follow the folder workflow](images/workflow.svg)
 
-Use this folder directly, or follow [safe personal-skill installation](codex-detox/references/commands.md#install-the-personal-skill).
+Review instructions/routing, skills, connectors, scheduled work and interface clutter before approving an exact plan.
+Use chat choices or the optional private HTML report; return all comments, including unchecked findings.
+Keep selections separate from execution approval; preserve backups and inspect receipts after interruption.
 
-From this folder:
+Use this folder directly, or follow [safe skill installation](codex-detox/references/commands.md#install-the-personal-skill).
+Use Python3.11+, an ordinary browser and Git for automatic repository ownership checks.
+Run without a server, daemon, subscription or Token Mods installation; use Python's standard library.
+Keep private runs under `$CODEX_HOME/detox-runs`, normally `~/.codex/detox-runs`, outside audited projects.
+Use local evidence offline; verify account operations through supported controls and fresh provider readback.
 
-```text
-python -B codex-detox/scripts/detox.py scan --project <project>
-python -B codex-detox/scripts/detox.py latest
-python -B codex-detox/scripts/detox.py list --run <run>
-```
-
-Open the printed report path, export review data, and return it to Codex.
-Review exports never approve execution. Read every comment and approve an exact preview before applying changes.
-Private runs live under `$CODEX_HOME/detox-runs`, normally `~/.codex/detox-runs`, outside the audited project.
-
-Read [commands and recovery](codex-detox/references/commands.md), [capability boundaries](codex-detox/references/support.md), and [provenance](PROVENANCE.md).
-Run the [disposable demonstration](codex-detox/scripts/demo.py) with Python; it uses temporary data and restores its archive.
+Read [commands/recovery](codex-detox/references/commands.md), [capability limits](codex-detox/references/support.md) and [provenance](PROVENANCE.md).
 
 ```text
 python -B codex-detox/scripts/demo.py
@@ -34,6 +25,8 @@ python -B -m unittest discover -s codex-detox/tests -v
 node codex-detox/tests/review.cjs
 ```
 
-Windows tests are executed during this rebuild; see the eventual PR evidence for the exact candidate and results.
-Linux/macOS CI configuration declares intended coverage; it does not prove those platforms passed here.
-Real account integration, browser interaction, human acceptance and unresolved permission checks require separate evidence.
+![Read the recorded regression result](images/verification.svg)
+
+Treat the second image as a recorded test excerpt, not a browser screenshot or final audit certificate.
+Use the draft PR's current evidence for source-specific results; distinguish fixtures from native-platform, browser, live-provider and intended-person validation.
+Retain draft status while required quality/acceptance checks remain pending.

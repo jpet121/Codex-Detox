@@ -1,11 +1,11 @@
-"""Demonstrate audit, selection, preview, archive and undo on disposable data."""
-import argparse
+"""Demonstrate audit, review, archive and undo with disposable fixtures."""
 import json
 import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from core import command_args
 
 sys.dont_write_bytecode=True
 SCRIPT=Path(__file__).with_name('detox.py')
@@ -41,9 +41,7 @@ def demonstrate(root):
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--keep',type=Path,help='Create a NEW directory retaining disposable fixture/report/evidence')
-    args=parser.parse_args()
+    args=command_args(__doc__,{'--keep':dict(type=Path,help='Create a NEW directory retaining disposable fixture/report/evidence')})
     if args.keep:
         root=args.keep.absolute()
         root.mkdir(parents=True,exist_ok=False)
@@ -51,6 +49,7 @@ def main():
     else:
         with tempfile.TemporaryDirectory(prefix='codex-detox-demo-') as directory:
             demonstrate(Path(directory))
+
 
 
 if __name__=='__main__':

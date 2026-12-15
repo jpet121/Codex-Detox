@@ -1,11 +1,10 @@
-"""Compatibility pause/resume ledger; Codex performs the actual provider call."""
-import argparse
+"""Record compatibility pause/resume phases; use Codex for provider calls."""
 import json
 import sys
 from pathlib import Path
 
 sys.dont_write_bytecode=True
-from core import run_path, load, load_receipt, save, digest, mutation_scope, fence, now, object_fields, nonempty_text
+from core import command_args, run_path, load, load_receipt, save, digest, mutation_scope, fence, now, object_fields, nonempty_text
 from observations import store_observation, migrate_observations
 
 
@@ -38,14 +37,10 @@ def transition(args, folder, value, plan):
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation',choices=['preview','prepare','verify','prepare-undo','verify-undo'])
-    parser.add_argument('--run',required=True)
-    parser.add_argument('--observed',type=Path,required=True)
-    parser.add_argument('--confirm')
-    args=parser.parse_args();folder=run_path(args.run)
+    args=command_args(__doc__,{'operation':dict(choices=['preview','prepare','verify','prepare-undo','verify-undo']),'--run':dict(required=True),'--observed':dict(type=Path,required=True),'--confirm':{}})
+    folder=run_path(args.run)
     value=load(args.observed)
-    object_fields(value,{'id':str,'title':str,'enabled':bool})
+    object_fields(value,'id title', enabled=bool)
     nonempty_text(value['id'],1048576)
     nonempty_text(value['title'],1048576)
     plan=dict(run=args.run,id=value['id'],title=value['title'],before=True,after=False)
@@ -58,6 +53,7 @@ def main():
     if args.confirm!=digest(plan):
         raise ValueError('Wrong token or changed task identity/title')
     transition(args,folder,value,plan)
+
 
 
 if __name__=='__main__':

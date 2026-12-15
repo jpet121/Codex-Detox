@@ -1,4 +1,4 @@
-"""Keep complete observations in bounded immutable files and a readable receipt."""
+"""Retain complete observations in bounded immutable files and referenced receipts."""
 import hashlib
 import json
 import re

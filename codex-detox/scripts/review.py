@@ -1,4 +1,4 @@
-"""Revision-bound review data and offline rendering."""
+"""Bind review data to findings and render private offline reports."""
 import html
 import json
 from core import ASSETS, digest, load, save, now, run_path, object_fields, require_equal, require_items, require_bound, claim_id, nonempty_text, bounded_text
@@ -28,7 +28,7 @@ def decode_selection(folder, path):
     data = load(path)
     object_fields(data)
     if set(data)=={'run','ids'}:
-        object_fields(data,{'run':str,'ids':list})
+        object_fields(data,'run', ids=list)
         require_items(data['ids'])
         require_equal(data['run'],folder.name,'Wrong run')
         allowed=load(folder/'audit.json')['actions']
@@ -40,18 +40,18 @@ def decode_selection(folder, path):
         return items,[]
     report = load(folder/'findings.json')
     by_id = {f['id']:f for f in report['items']}
-    object_fields(data,{'format':str,'run':str,'findings_revision':str,'purpose':str,'approval':type(None),'items':list,'comments':list})
+    object_fields(data,'format run findings_revision purpose', approval=type(None), items=list, comments=list)
     binding=tuple(data[k] for k in ['format','run','findings_revision','purpose','approval'])
     require_equal(binding,('codex-detox-review-v2',folder.name,report['revision'],'review-selection',None),'Wrong run/revision or purported approval')
     items,comments=data['items'],data['comments']
     selected, noted = set(), set()
     for item in items:
-        object_fields(item,{'id':str,'action':str})
+        object_fields(item,'id action')
         claim_id(item['id'],selected,by_id)
         if item['action'] not in by_id[item['id']]['actions']:
             raise ValueError('Unknown action')
     for note in comments:
-        object_fields(note,{'id':str,'text':str})
+        object_fields(note,'id text')
         claim_id(note['id'],noted,by_id)
         nonempty_text(note['text'])
     return items, comments
@@ -64,7 +64,7 @@ def annotate(run, notes):
         raise ValueError('Expected bounded observation list')
     staged = []
     for note in notes:
-        object_fields(note,{'area':str,'title':str,'detail':str})
+        object_fields(note,'area title detail')
         for value in note.values():
             bounded_text(value,20000)
         area = {'Instructions':'Memory','Chats':'Interface'}.get(note['area'],note['area'])
@@ -77,7 +77,7 @@ def annotate(run, notes):
 
 
 def ingest(run, notes):
-    """Accept metadata only, preserving supplied provenance without certifying it."""
+    """Accept metadata only; retain supplied provenance without certifying it."""
     folder=run_path(run)
     observations=load(notes)
     require_equal(type(observations),list,'Expected observations array')

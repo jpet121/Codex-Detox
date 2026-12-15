@@ -1,5 +1,4 @@
-"""One ordered receipt coordinates local helpers and cooperating Codex host calls."""
-import argparse
+"""Coordinate local helpers and supported host calls through one ordered receipt."""
 import json
 import sys
 import uuid
@@ -7,24 +6,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.dont_write_bytecode=True
-from core import guarded, run_path, load, load_receipt, save, digest, mutation_scope, fence, object_fields, require_equal, require_items, require_bound, nonempty_text, bounded_text, action_targets, reject_overlaps, append_unique, expect_state, now
-from local_ops import prepare_file, prepare_backup, check_operation, publish_file, backup_skill, undo_file, backup_state, file_state, FILE_RESTORED
+from core import command_args, guarded, run_path, load, load_receipt, save, digest, mutation_scope, fence, object_fields, require_equal, require_items, require_bound, nonempty_text, bounded_text, action_targets, reject_overlaps, append_unique, expect_state, now
+from local_ops import prepare_local, check_operation, publish_file, backup_skill, undo_file, backup_state, file_state, FILE_RESTORED
 from journal import validate_location
 from observations import store_observation, migrate_observations
 
 
 def host_action(spec):
-    schema={
-        'kind':str,
-        'provider':str,
-        'id':str,
-        'control':str,
-        'before':dict,
-        'after':dict,
-        'reason':str,
-        'recovery':str}
-    object_fields(spec,schema)
-    for key in schema.keys()-{'before','after'}:
+    object_fields(spec,'kind provider id control reason recovery',before=dict,after=dict)
+    for key in spec.keys()-{'before','after'}:
         nonempty_text(spec[key],1048576)
     require_items(spec['before'])
     require_items(spec['after'])
@@ -52,13 +42,11 @@ def preview(args, folder):
         kind=item.get('kind')
         if kind=='host':
             actions.append(host_action(item))
-        elif kind=='skill_backup':
-            actions.append(prepare_backup(item,project,folder,index))
-        elif kind in {'edit','create'}:
-            actions.append(prepare_file(item,project,folder,index))
+        elif kind in {'edit','create','skill_backup'}:
+            actions.append(prepare_local(item,project,folder,index))
         elif kind=='archive':
-            object_fields(item,{'kind':str,'id':str,'reason':str})
-            action=load(folder/'audit.json')['actions'][item['id']]
+            object_fields(item,'kind id reason')
+            action=audit['actions'][item['id']]
             validate_location(action,project,folder.name,False)
             actions.append(dict(action,kind=kind,reason=item['reason'],run=folder.name))
         else:
@@ -74,19 +62,31 @@ def preview(args, folder):
     print('Confirmation:',digest(plan))
 
 
-def reconcile_provider(plan, record, receipt, observed_path, retry):
-    index=record['cursor'];action=plan['actions'][index];step=record['steps'][index]
+def provider_step(plan, record, receipt, observed_path, retry):
+    index=record['cursor']
+    action=plan['actions'][index]
+    step=record['steps'][index]
+    pending=step.get('phase')=='awaiting-provider'
+    require_equal(pending or record['status'] in {'ready','blocked','local-intent'},True,'Receipt phase refuses execution')
     host_action(action)
+    require_items(observed_path,'Read authoritative provider state before admission or reconciliation')
     value=load(observed_path)
-    object_fields(value,{'provider':str,'id':str,'origin':str,'observed_at':str,'source':str,'state':dict})
+    object_fields(value,'provider id origin observed_at source', state=dict)
     require_equal((value['provider'],value['id'],value['origin']),(action['provider'],action['id'],'live'),'Need matching authoritative live observation')
     nonempty_text(value['source'],1048576)
     timestamp=datetime.fromisoformat(value['observed_at'])
-    if timestamp.tzinfo is None or not -30<=(datetime.now(timezone.utc)-timestamp).total_seconds()<=300:
-        raise ValueError('Observation stale, naive or implausibly future-dated; reread provider')
+    require_equal(timestamp.tzinfo is None,False,'Observation requires a time zone; reread provider')
+    require_equal(-30<=(datetime.now(timezone.utc)-timestamp).total_seconds()<=300,True,'Observation stale or future-dated; reread provider')
+    if not pending:
+        require_equal(digest(value['state']),digest(action['before']),'Host before-state differs from approved plan')
+        step.update(phase='awaiting-provider',attempt=uuid.uuid4().hex)
+        record.update(status='awaiting-provider',pending=index)
+        store_observation(record,receipt,dict(value,attempt=step['attempt']))
+        save(receipt,record)
+        print(json.dumps(dict(dispatch_granted=True,attempt=step['attempt'],action=action,scope='ONLY this successful uninterrupted invocation; one call. Resumed/readers observation-only.')))
+        return
     desired=dict(action['before'],**action['after'])
-    outcomes={digest(action['before']):'unchanged',digest(desired):'desired'}
-    result=outcomes.get(digest(value['state']),'unknown')
+    result={digest(action['before']):'unchanged',digest(desired):'desired'}.get(digest(value['state']),'unknown')
     store_observation(record,receipt,dict(value,assessment=result,causation='not established',attempt=step.get('attempt')))
     record.update(status='blocked',error='Unchanged uncertain attempt needs actual retry decision; unknown state remains blocked')
     if result=='desired':
@@ -104,36 +104,26 @@ def reconcile_provider(plan, record, receipt, observed_path, retry):
     print(receipt)
 
 
-def advance(folder, plan, record, observed_path, reconcile, retry):
+def advance(folder, plan, record, local, observed_path, reconcile, retry):
     receipt=folder/'receipt.json'
+    if not record.get('preflight_complete'):
+        project=Path(plan['project'])
+        for action in local:
+            check_operation(action,project)
+        record['preflight_complete']=True
+        save(receipt,record)
     if record['cursor']>=len(plan['actions']):
         print(receipt)
         return
-    index=record['cursor'];action=plan['actions'][index];step=record['steps'][index]
+    index=record['cursor']
+    action=plan['actions'][index]
+    step=record['steps'][index]
     pending=step.get('phase')=='awaiting-provider'
     require_equal(reconcile,pending,'Use reconcile only for a pending host attempt; pending readers never dispatch')
-    if pending:
-        require_items(observed_path,'Read authoritative state to reconcile the pending host attempt')
-        reconcile_provider(plan,record,receipt,observed_path,retry)
+    if pending or action['kind']=='host':
+        provider_step(plan,record,receipt,observed_path,retry)
         return
     require_equal(record['status'] in {'ready','blocked','local-intent'},True,'Receipt phase refuses execution')
-    if action['kind']=='host':
-        require_items(observed_path,'Read authoritative before-state before host dispatch')
-        host_action(action)
-        value=load(observed_path)
-        object_fields(value,{'provider':str,'id':str,'origin':str,'observed_at':str,'source':str,'state':dict})
-        require_equal((value['provider'],value['id'],value['origin']),(action['provider'],action['id'],'live'),'Need matching authoritative live observation')
-        nonempty_text(value['source'],1048576)
-        timestamp=datetime.fromisoformat(value['observed_at'])
-        if timestamp.tzinfo is None or not -30<=(datetime.now(timezone.utc)-timestamp).total_seconds()<=300:
-            raise ValueError('Observation stale, naive or implausibly future-dated; reread provider')
-        require_equal(digest(value['state']),digest(action['before']),'Host before-state differs from approved plan')
-        step.update(phase='awaiting-provider',attempt=uuid.uuid4().hex)
-        record.update(status='awaiting-provider',pending=index)
-        store_observation(record,receipt,dict(value,attempt=step['attempt']))
-        save(receipt,record)
-        print(json.dumps(dict(dispatch_granted=True,attempt=step['attempt'],action=action,scope='ONLY this successful uninterrupted invocation; one call. Resumed/readers observation-only.')))
-        return
     record.update(status='local-intent',pending=index)
     save(receipt,record)
     (backup_skill if action['kind'] in {'skill_backup','archive'} else publish_file)(action,step,record,receipt)
@@ -143,7 +133,6 @@ def advance(folder, plan, record, observed_path, reconcile, retry):
     record['skipped']=[]
     save(receipt,record)
     print(receipt)
-
 
 def open_receipt(args, folder, plan):
     receipt=folder/'receipt.json'
@@ -188,15 +177,10 @@ def execute(args, folder):
         fence(folder,receipt)
         record=open_receipt(args,folder,plan)
         try:
-            if not record.get('preflight_complete') and args.command!='undo':
-                for action in local:
-                    check_operation(action,Path(plan['project']))
-                record['preflight_complete']=True
-                save(receipt,record)
             if args.command=='undo':
                 undo_plan(plan,record,receipt,args.approval_ref)
             else:
-                advance(folder,plan,record,args.observed,args.command=='reconcile',args.retry_decision_ref)
+                advance(folder,plan,record,local,args.observed,args.command=='reconcile',args.retry_decision_ref)
         except (OSError,ValueError) as exc:
             record.update(status='blocked',error=str(exc),skipped=list(range(record['cursor']+1,len(plan['actions']))))
             save(receipt,record)
@@ -231,21 +215,11 @@ def undo_plan(plan, record, receipt, approval):
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__)
-    commands=parser.add_subparsers(dest='command',required=True)
-    for name,handler in {'preview':preview,'next':execute,'reconcile':execute,'undo':execute}.items():
-        command=commands.add_parser(name)
-        command.set_defaults(handler=handler)
-        command.add_argument('--run',required=True)
-        if name=='preview':
-            command.add_argument('--spec',type=Path,required=True)
-        else:
-            command.add_argument('--confirm',required=True)
-            command.add_argument('--approval-ref')
-            command.add_argument('--observed',type=Path)
-            command.add_argument('--retry-decision-ref')
-    args=parser.parse_args()
-    args.handler(args,run_path(args.run))
+    common={'--run':dict(required=True),'--confirm':dict(required=True),'--approval-ref':{},'--observed':dict(type=Path),'--retry-decision-ref':{}}
+    commands={name:(execute,common) for name in ['next','reconcile','undo']}
+    commands['preview']=(preview,{'--run':dict(required=True),'--spec':dict(type=Path,required=True)})
+    args=command_args(__doc__,commands=commands,dest='command')
+    args.callback(args,run_path(args.run))
 
 
 if __name__=='__main__':

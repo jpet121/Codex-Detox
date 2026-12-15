@@ -1,10 +1,9 @@
-"""Archive compatibility and observation-based recovery, with exclusive moves."""
+"""Archive approved copies and reconcile exclusive moves from observations."""
 import os
-import stat
 import sys
 from pathlib import Path
 
-from core import PERSONAL, digest, guarded, read_bytes, save, load_receipt, exclusive_move, mutation_scope, fence, action_targets, reject_overlaps, append_unique, observe_paths, require_equal, require_items, format_state
+from core import PERSONAL, guarded, save, load_receipt, exclusive_move, mutation_scope, fence, action_targets, reject_overlaps, append_unique, observe_paths, require_equal, require_items, format_state
 from inventory import bundle, ownership, git_checked, ancestry
 
 # Public compatibility seam retained for original process-exit/failure assertions.
@@ -16,22 +15,12 @@ ARCHIVE_MODES={
 
 def observed(action, legacy=False):
     if not legacy:
-        paths={name:(Path(action[name]),action['fingerprint']) for name in ['source','backup','keep']}
+        paths={name:(Path(action.get(name,action.get('recovery'))),action['fingerprint']) for name in ['source','backup']}
+        if action.get('kind')!='skill_backup':
+            paths['keep']=(Path(action['keep']),action['fingerprint'])
         return observe_paths(paths,bundle,field='fingerprint')
-    result={}
-    for role in ['source','backup','keep']:
-        try:
-            path=guarded(Path(action[role]))
-            if not path.exists():
-                result[role]='absent'
-                continue
-            require_equal(set(path.iterdir()),{path/'SKILL.md'},'Legacy receipt only supports a single SKILL.md')
-            file=path/'SKILL.md'
-            fingerprint=digest([read_bytes(file).hex(),stat.S_IMODE(file.stat().st_mode)])
-            result[role]='match' if fingerprint==action['fingerprint'] else 'changed'
-        except (ValueError,OSError,UnicodeError) as exc:
-            result[role]=f'unverified: {exc}'
-    return result
+    paths={name:(Path(action[name]),action['fingerprint']) for name in ['source','backup','keep']}
+    return observe_paths(paths,bundle,field='fingerprint',legacy=True)
 
 
 def validate_location(action, project, run, undo):

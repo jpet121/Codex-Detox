@@ -1,12 +1,11 @@
-"""Codex Detox public entry point; no account client or background execution."""
-import argparse
+"""Audit Codex setup and recover approved local changes."""
 import json
 import sys
 import uuid
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-from core import STATE, guarded, load, load_receipt, save, digest, run_path, now, require_equal, require_items
+from core import command_args, STATE, guarded, load, load_receipt, save, digest, run_path, now, require_equal, require_items
 from inventory import skill_inventory, instruction_inventory, connector_inventory, finding
 from review import render, annotate, ingest, decode_selection
 from journal import archive, observed
@@ -98,7 +97,7 @@ def bind_archive(run, selection=None, undo=False):
 
 def preview(run, selection):
     data=bind_archive(run,selection)
-    audit,folder=data['audit'],data['folder']
+    audit=data['audit']
     require_equal(audit.get('version'),3,'Old audit supports recovery only; scan again for new changes')
     current=skill_inventory(Path(audit['project']),run)[1]
     if any(current.get(key)!=audit['actions'][key] for key in data['ids']):
@@ -138,16 +137,8 @@ COMMANDS={
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__)
-    commands=parser.add_subparsers(required=True)
-    for name,(callback,flags) in COMMANDS.items():
-        command=commands.add_parser(name)
-        command.set_defaults(callback=callback)
-        if name not in {'scan','latest'}:
-            command.add_argument('--run',required=True)
-        for flag,options in flags.items():
-            command.add_argument(flag,**options)
-    arguments=vars(parser.parse_args())
+    commands={name:(callback,flags|({} if name in {'scan','latest'} else {'--run':dict(required=True)})) for name,(callback,flags) in COMMANDS.items()}
+    arguments=vars(command_args(__doc__,commands=commands))
     callback=arguments.pop('callback')
     callback(**arguments)
 

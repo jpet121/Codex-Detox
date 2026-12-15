@@ -1,59 +1,50 @@
 # Clean up a project's Codex setup
 
-Use Codex for the steps below; let it run the technical commands.
-Audit the project's instructions, skills and related Codex resources before approving changes.
+Follow these steps in Codex; let it run the technical commands.
 
 ## 1. Choose your project
 
-Open this Detox build folder in Codex, or provide its location.
-Give Codex the full path to your target project, such as YouTube Transcripts.
-Start with:
+Open this Detox folder in Codex, or provide its location.
+Give the target build's full path, such as YouTube Transcripts, and say:
 
-> Read TASKER.md. Use Codex Detox to audit my project at `<full project path>`. Audit and report only.
+> Read TASKER.md. Audit my project at `<full path>` with Codex Detox. Audit and report only.
 
-Use the folder directly; let Codex check Python3.11+ and Git before proceeding.
+Use the folder directly; let Codex check Python3.11+ and Git.
 
-## 2. Confirm the audit scope
+## 2. Confirm scope
 
-Have Codex identify included project resources and shared settings; confirm any additional folders.
-Request all five areas: interface, memory/routing, skills, connectors and scheduled work.
-Accept useful offline findings; keep missing history, permissions and account information unknown.
+Confirm project resources, shared settings and additional folders.
+Request interface, memory/routing, skills, connectors and scheduled work.
+Use offline findings; keep missing history, permissions and account evidence unknown.
 
-## 3. Prioritize recommendations
+## 3. Prioritize
 
-Review broken guidance and essential connections first, duplicate or unused resources next, and interface clutter last.
-Ask for evidence, benefit, availability impact and recovery options.
-Keep uncertain items unchanged.
+Review broken guidance and essential connections first, duplicates/unused resources next, and interface clutter last.
+Ask for evidence, benefit, availability impact and recovery; keep uncertain items.
 
-## 4. Choose your actions
+## 4. Choose actions
 
-Use chat finding numbers or the optional report export.
-For example: “Keep 1. Preview 2 and 4. Explain the consequences of 3.”
-Include questions and unchecked-item comments; resolve conflicts and overlapping choices.
-Treat selections as review choices, not execution approval.
+Use chat numbers or the optional report export: “Keep 1. Preview 2 and 4. Explain 3.”
+Include unchecked-item comments; resolve questions, conflicts and overlapping choices.
 
-## 5. Preview the exact changes
+## 5. Preview
 
-Ask: “Show the exact changes, affected locations, backups, retained availability and undo options.”
-Review file diffs and affected account identities; keep unsupported actions pending.
-Review irreversible consequences explicitly before approving anything.
+Request exact changes, affected locations, file diffs, account identities, backups, retained availability and undo options.
+Review irreversible consequences; keep unsupported actions pending.
 
 ## 6. Approve and apply
 
-Approve only the displayed plan through Codex's normal permissions.
-Let Codex apply supported changes and verify account results independently.
-Stop after an error or uncertain result; ask Codex to inspect the receipt before resuming.
+Approve the displayed plan through normal permissions; let Codex apply supported changes and independently verify account results.
+After errors or uncertainty, inspect the receipt before resuming.
 
-## 7. Verify your project
+## 7. Verify
 
-Try your normal project task and confirm that needed instructions, skills and connections remain available.
-Request a summary of completed, failed, blocked, skipped and unsupported items, with the saved report and receipts.
-Treat estimated savings as estimates.
+Try your normal project task; check needed instructions, skills and connections.
+Request completed/failed/blocked/skipped/unsupported results, saved reports and receipts; treat savings estimates as estimates.
 
 ## 8. Recover or close
 
-If needed, ask: “Show the undo plan for this run.” Review and approve undo separately.
-Preserve later edits and conflicting versions; start a fresh audit for new cleanup after undo.
-Keep the report and recovery locations; request report-only recurrence only if you want it.
+Request an undo preview when needed; approve undo separately and preserve later edits/conflicting versions.
+Start a fresh audit after undo; keep recovery/report locations and request report-only recurrence only when wanted.
 
-Follow [TASKER.md](TASKER.md) for operating rules, [commands](references/commands.md) for recovery, and [capability boundaries](references/support.md) for supported actions.
+Read [TASKER.md](TASKER.md) for operating rules, [commands](references/commands.md) for recovery and [boundaries](references/support.md) for capabilities.

@@ -1,19 +1,15 @@
-# Commands and recovery
+# Run commands and recover
 
 ## Install the personal skill
 
-Create the personal `.agents/skills` directory beneath your home folder if it does not exist.
-Copy the repository's inner `codex-detox` folder, including its contents, into that directory.
-Use `%USERPROFILE%\.agents\skills\codex-detox` on Windows, or `~/.agents/skills/codex-detox` on macOS/Linux.
-Stop if the destination exists. Preserve its files and recovery records; compare versions before authorizing any replacement.
-Do not merge over an existing installation. Keep the repository's outer folder separate from the installed inner skill.
-Start a fresh Codex session and verify skill discovery before invoking it; complete any normal host trust review.
-Alternatively, point Codex at the repository folder and use its root TASKER without installing anything.
+Use the repository directly through its root TASKER, or copy its inner `codex-detox` folder into your personal skill directory.
+Create `%USERPROFILE%\.agents\skills` on Windows or `~/.agents/skills` on macOS/Linux when absent.
+Stop at an existing destination; preserve/compare versions before approving replacement, and never merge installations.
+Keep the outer repository separate; restart Codex, verify discovery and complete normal trust review.
 
-## Run commands
+## Audit and review
 
-Run scripts from this installed kit's directory. Replace `python` with a verified Python3.11+ executable when needed.
-Use `--help` for flags.
+Run from the inner kit directory with Python3.11+; use `--help` for flags.
 
 ```text
 python -B scripts/detox.py scan --project <absolute-project>
@@ -26,87 +22,72 @@ python -B scripts/detox.py apply --run <run> --selection <same-json> --confirm <
 python -B scripts/detox.py undo --run <run> --confirm <same-token>
 ```
 
-Apply/undo require actual scoped user authorization; the caller must supply it through Codex's normal permission flow.
-The legacy archive interface records explicit caller confirmation but cannot prove a human decision independently.
-Rich report exports bind all selected actions, all comments and the findings revision into the confirmation.
-Legacy `{run,ids}` selections remain supported for the original chat-driven archive workflow.
-An empty/comment-only review can be previewed, but cannot execute an archive.
-
-`annotate --notes <file>` accepts an array of `{area,title,detail}` notes. It regenerates the report/revision.
-`observe --notes <file>` accepts metadata observations with these exact outer fields:
+Obtain actual scoped authorization through Codex permissions; never treat tokens or caller-confirmation records as independent human approval.
+Use rich exports to bind selected actions, every comment and findings revision; retain legacy `{run,ids}` selections for archive compatibility.
+Preview empty/comment-only reviews without executing an archive.
+Use `annotate --notes <file>` with an array of `{area,title,detail}` notes to regenerate report/revision.
+Use `observe --notes <file>` with exact outer fields:
 
 ```json
-[{
-  "area":"Interface", "id":"chat-example", "title":"Example metadata",
-  "origin":"export", "source":"supplied export reference",
-  "observed_at":"2026-12-15T12:00:00Z", "window":"30 days", "coverage":"one scoped row",
-  "metadata":{"status":"archived", "scheduled":false}
-}]
+[{"area":"Interface","id":"chat-example","title":"Example","origin":"export","source":"export reference",
+"observed_at":"2026-12-15T12:00:00Z","window":"30 days","coverage":"one scoped row","metadata":{"status":"archived","scheduled":false}}]
 ```
 
-Areas are Interface, Memory, Skills, Connectors and Schedules. Origins are local, config, live, cache, export and user-note.
-Metadata permits state/date/project/model/run-count/use/category/loading/token/tool-count/permission/method fields, excluding prompts/bodies/commands.
-Supplied origin labels remain claims for Codex to verify, not independent provider attestation.
+Choose Interface/Memory/Skills/Connectors/Schedules and local/config/live/cache/export/user-note origins.
+Supply redacted state/date/project/model/run-count/use/category/loading/token/tool-count/permission/method metadata; exclude prompts, bodies and commands.
+Verify supplied provenance independently; retain actual supported responses privately.
 
-## Exact mixed/local plans
+## Preview mixed/local plans
 
-Use `workflow.py preview --run <run> --spec <json>` after resolving every review note.
-The spec has `actions` and `comments`; each comment is a bounded string.
-An edit/create action has `kind`, absolute `source`, `proposed_file` and reviewed `reason`.
-An archive action has `kind:archive`, an existing audit action `id` and reviewed `reason`; retained-copy guards remain mandatory.
-A skill_backup action has `kind`, `source`, `reason`, exact parent `confirmed_scope`, `dependency_reviewed:true` and nonempty `evidence` references.
-Only ordinary supported project files and standard confirmed user-owned skills qualify; managed installations remain excluded.
-The plan preserves original/proposed bytes privately, exact effects, recovery paths and source identities.
-For edits, record intent and preserve sealed original bytes before exclusively capturing the original object.
-Compare captured identity/content before exclusive publication; reobserve versions before advancing the plan.
-Never treat a precheck followed by overwrite as concurrency protection.
-Keep unsupported targets pending; never substitute cross-device copy/delete or an overwriting move.
+Use `workflow.py preview --run <run> --spec <json>` after resolving review notes.
+Supply an object containing `actions` and string-array `comments`; use these action fields:
+
+| Kind | Required fields beside kind/reason |
+| --- | --- |
+| edit/create | Absolute source; proposed_file |
+| archive | Existing audit action id; retain its kept-copy guards |
+| skill_backup | source; exact parent confirmed_scope; dependency_reviewed:true; nonempty evidence references |
+| host | provider; id; control; before; after; recovery |
+
+Limit automatic local operations to ordinary eligible project files and confirmed standard user-owned skills; exclude managed installs.
+Review private original/proposed bytes, identities, effects and recovery paths before approving.
+Preserve sealed originals; capture exclusively, compare captured state, publish exclusively and reobserve before advancing.
+Never substitute precheck-plus-overwrite or cross-device copy/delete.
 
 ```text
-python -B scripts/workflow.py next --run <run> --confirm <plan-token> --approval-ref <actual-decision-reference>
-python -B scripts/workflow.py undo --run <run> --confirm <plan-token> --approval-ref <actual-undo-reference>
+python -B scripts/workflow.py next --run <run> --confirm <token> --approval-ref <actual-decision-reference>
+python -B scripts/workflow.py undo --run <run> --confirm <token> --approval-ref <actual-undo-reference>
 ```
 
-Each next invocation performs at most one local step or grants one initial host admission.
-On local interruption, inspect the receipt and actual paths, then retry the unchanged approved step or authorized undo.
-Recovery directories beside targets retain snapshots/captured/proposed versions; never delete them while a receipt remains unresolved.
-If source/backup/captured versions conflict, preserve all versions and resolve explicitly. Never overwrite a later user edit.
-Automatic local undo of plans containing completed/pending host actions is held for provider-specific recovery review.
-Legacy v1 single-file receipts support undo; existing v2 approved interrupted archive retry/undo remains supported.
-After undo, start a fresh audit for new cleanup. No power-loss or arbitrary-writer exclusion guarantee is claimed.
+Advance at most one local step or one initial host admission per next invocation.
+After interruption, inspect receipts/paths before unchanged approved retry or separately authorized undo.
+Preserve recovery snapshots/captured/proposed versions beside targets; never remove unresolved recovery directories or overwrite later edits.
+Hold automatic local undo when a plan contains started host actions; review same-provider recovery separately.
+Use v1 single-file records for undo only; resume existing approved interrupted v2 archives without authorizing new changes.
+Start a fresh audit after undo; claim no power-loss or arbitrary-writer exclusion guarantee.
 
-Keep each new serialized private record within one MiB of UTF8 bytes; preserve the previous record on refusal.
-Use decision references within 2000 characters. Split oversized plans before approving them.
-Read `files-v1` observation summaries in receipts, then follow their event paths for complete evidence.
-Follow `observation_head` and each event's `previous` filename within the receipt's observation directory to inspect history.
-Keep unreferenced events after interrupted commits; they grant no dispatch authority.
-Migrate monolithic legacy receipts through the separately bounded eight-MiB receipt reader during normal authorized execution.
-Preserve exact legacy bytes and their SHA256 archive before replacing the active receipt with references.
-Leave larger or malformed legacy records for explicit manual recovery; preserve every version.
+Keep new serialized records within one MiB UTF8 and decision references within2000 characters; split oversized plans before approval.
+Follow files-v1 summaries, event paths, observation_head and previous filenames for complete history.
+Preserve unreferenced interrupted events without granting dispatch authority.
+Migrate legacy monolithic receipts through the eight-MiB reader; archive exact original bytes/SHA256 before replacing active records.
+Keep larger/malformed records and every conflicting version for explicit manual recovery.
 
 ## Host admission and observations
 
-A host action has exact `kind:host`, `provider`, `id`, `control`, `before`, `after`, `reason` and `recovery` fields.
-Its before map includes every relevant preserved field; after contains only approved changes to existing fields.
-Generic admission currently addresses known stable targets. New account-object creation needs a separately verified identity-binding route.
-Use a fresh supported read response, with exact provider/id and origin live, before requesting admission:
+Bind host before-state to every preserved field; limit after-state to approved changes of existing fields.
+Use generic admission only for known stable targets; verify a separate identity-binding route before creating account objects.
+Supply a fresh supported response using this shape:
 
 ```json
-{
-  "provider":"verified-provider", "id":"stable-id", "origin":"live",
-  "observed_at":"2026-12-15T12:00:00Z", "source":"actual-supported-response-reference",
-  "state":{"title":"Exact title", "enabled":true}
-}
+{"provider":"verified-provider","id":"stable-id","origin":"live","observed_at":"2026-12-15T12:00:00Z",
+"source":"actual-supported-response-reference","state":{"title":"Exact title","enabled":true}}
 ```
 
-Call next with `--observed <file>`. Only the successful uninterrupted invocation may dispatch its one exact supported call.
-Never replay saved output or infer admission from pending state. Stop after errors, lost continuity or uncertain outcome.
-Call `reconcile` with the token and a fresh independent observation. Desired state records observed completion without proving causation.
-Unchanged uncertain state stays blocked unless `--retry-decision-ref` cites an actual new retry decision; unknown state remains blocked.
-The timestamp guard accepts at most five-minute-old observations and thirty seconds of future clock skew; reread when stale.
-Local JSON cannot certify response truth. Codex must verify source/support/permissions and retain actual responses.
-
-The `schedules.py` preview/prepare/verify/prepare-undo/verify-undo interface preserves enabled-only compatibility.
-Supply exact `{id,title,enabled}` caller observations and the bound token; retain actual fresh same-provider responses separately.
-Prepare admits only its successful uninterrupted caller; repeated pending prepare refuses dispatch.
-No helper directly pauses or resumes an account task.
+Pass `--observed <file>` to next; dispatch one exact supported call only from its successful uninterrupted invocation.
+Stop after errors, lost continuity or uncertainty; never replay output or infer admission from pending receipts.
+Run reconcile with the token and fresh independent observation; record desired state as observed completion without proving causation.
+Keep unchanged uncertain state blocked without an actual new retry decision cited through `--retry-decision-ref`; keep unknown state blocked.
+Reread observations older than five minutes or over thirty seconds ahead; verify source, support and permissions outside local JSON.
+Use schedules.py preview/prepare/verify/prepare-undo/verify-undo only for enabled-only compatibility, with exact `{id,title,enabled}` observations and token.
+Retain fresh same-provider responses separately; dispatch only from successful uninterrupted prepare, never repeated pending prepare.
+Perform account pause/resume through Codex's supported provider controls; no helper directly calls an account.

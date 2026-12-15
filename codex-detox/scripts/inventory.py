@@ -1,4 +1,4 @@
-"""Read scoped evidence; recommend only complete matching project bundles."""
+"""Inspect scoped evidence and compare complete skill bundles."""
 import os
 import re
 import stat
@@ -48,8 +48,11 @@ def ownership(path):
         return 'Git ownership unavailable; automatic move refused', None
 
 
-def bundle(folder):
-    """The manifest encoding also decodes the established whole-bundle v2 format."""
+def bundle(folder, legacy=False):
+    """Read current bundles or decode established legacy single-file fingerprints."""
+    if legacy:
+        require_equal(set(folder.iterdir()),{folder/'SKILL.md'},'Legacy receipt only supports a single SKILL.md')
+        return dict(fingerprint=digest([read_bytes(folder/'SKILL.md').hex(),stat.S_IMODE((folder/'SKILL.md').stat().st_mode)]))
     text = read_bytes(folder / 'SKILL.md').decode('utf-8-sig')
     header = re.match(r'\A---\r?\n(.*?)\r?\n---(?:\r?\n|$)', text, re.S)
     name = header and re.search(r'^name:\s*[\x27\"]?([a-z0-9-]+)[\x27\"]?\s*$', header[1], re.M)
@@ -75,7 +78,7 @@ def bundle(folder):
             manifest[relative] = [identity['sha256'], mode]
         else:
             raise ValueError(f'Special or hard-linked bundle entry: {path}')
-    return {'name':name[1], 'text':text, 'manifest':manifest, 'fingerprint':digest(manifest)}
+    return {'name':name[1], 'manifest':manifest, 'fingerprint':digest(manifest)}
 
 
 def finding(area, title, detail, source, **extra):

@@ -1,4 +1,4 @@
-"""Exercise public commands on disposable scopes; providers below are fixtures."""
+"""Exercise public commands in disposable scopes; treat provider-shaped data as fixtures."""
 import json
 import os
 import subprocess
@@ -9,6 +9,18 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 SCRIPTS=Path(__file__).resolve().parents[1]/'scripts'
+
+
+def fault(real, before='', after=''):
+    def injected(*args, **kwargs):
+        context=dict(src=args[0],dst=args[1],path=args[0],value=args[1],os=os,Path=Path)
+        if before:
+            exec(before,context)
+        result=real(*args,**kwargs)
+        if after:
+            exec(after,context)
+        return result
+    return injected
 
 
 class WorkflowTests(unittest.TestCase):
@@ -27,7 +39,7 @@ class WorkflowTests(unittest.TestCase):
         command=[sys.executable,'-B',str(SCRIPTS/(script+'.py'))]
         if inject:
             entry='import detox,journal\n'+inject+'\ndetox.main()' if script=='detox' else 'import workflow,local_ops\n'+inject+'\nworkflow.main()'
-            command=[sys.executable,'-B','-c','import sys,os;sys.path.insert(0,sys.argv.pop(1));'+entry,str(SCRIPTS)]
+            command=[sys.executable,'-B','-c','import sys,os;sys.path.insert(0,sys.argv.pop(1));sys.path.insert(0,os.path.join(os.path.dirname(sys.path[0]),"tests"));from test_workflow import fault;'+entry,str(SCRIPTS)]
         result=subprocess.run(command+list(map(str,args)),env=self.env,capture_output=True,text=True,encoding='utf-8',cwd=cwd)
         self.assertEqual(result.returncode==0,ok,(result.stdout,result.stderr))
         return result
@@ -62,11 +74,12 @@ class WorkflowTests(unittest.TestCase):
         path=self.root/'observation.json';path.write_text(json.dumps(value))
         return path
 
-    def pair(self, name):
+    def pair(self, name, body=None, assets=True):
         for base in [self.home,self.project]:
             path=base/'.agents/skills'/name;path.mkdir(parents=True)
-            (path/'SKILL.md').write_text(f'---\nname: {name}\n---\nFixture {name}.\n')
-            (path/'assets').mkdir();(path/'assets/sample.bin').write_bytes(bytes(range(16)))
+            (path/'SKILL.md').write_text(body if body is not None else f'---\nname: {name}\n---\nFixture {name}.\n')
+            if assets:
+                (path/'assets').mkdir();(path/'assets/sample.bin').write_bytes(bytes(range(16)))
         return self.project/'.agents/skills'/name
 
     def rescan(self):
@@ -76,10 +89,9 @@ class WorkflowTests(unittest.TestCase):
 
     @staticmethod
     def interrupted_move(condition='True', before=False, code=75):
-        stop=f'    if {condition}:os._exit({code})'
-        rename='    real(src,dst)'
-        body=[stop,rename] if before else [rename,stop]
-        return '\n'.join(['real=local_ops.move','def stopping(src,dst):',*body,'local_ops.move=stopping'])
+        program=f'if {condition}:os._exit({code})'
+        return 'local_ops.move=fault(local_ops.move,'+('before' if before else 'after')+'='+repr(program)+')'
+
 
     def large_hosts(self, count=8):
         actions=[]
@@ -125,12 +137,7 @@ class WorkflowTests(unittest.TestCase):
         receipt=self.folder/'receipt.json';raw=json.dumps(record,ensure_ascii=False,indent=2).encode('utf-8');receipt.write_bytes(raw)
         self.assertGreater(len(raw),1048576)
         action=actions[6];before=self.observation(True,id=action['id'],state=action['before'])
-        injection="""import observations
-real=observations.save
-def failing(path,value,**kwargs):
-    if path.name=='receipt.json':raise OSError('fixture migration commit failure')
-    return real(path,value,**kwargs)
-observations.save=failing"""
+        injection='import observations\nobservations.save=fault(observations.save, before="if path.name == \'receipt.json\':\\n    raise OSError(\'fixture migration commit failure\')")'
         result=self.step(ok=False,observed=before,inject=injection)
         self.assertNotIn('dispatch_granted',result.stdout)
         self.assertEqual(receipt.read_bytes(),raw)
@@ -146,11 +153,7 @@ observations.save=failing"""
 
     def test_failed_admission_persistence_never_grants_dispatch(self):
         action=self.large_hosts(count=1)[0]
-        injection="""real=workflow.save
-def failing(path,value,**kwargs):
-    if path.name=='receipt.json' and value.get('status')=='awaiting-provider':raise OSError('fixture admission commit failure')
-    return real(path,value,**kwargs)
-workflow.save=failing"""
+        injection='workflow.save=fault(workflow.save, before="if path.name == \'receipt.json\' and value.get(\'status\') == \'awaiting-provider\':\\n    raise OSError(\'fixture admission commit failure\')")'
         result=self.step(ok=False,observed=self.observation(True,id=action['id'],state=action['before']),inject=injection)
         self.assertNotIn('dispatch_granted',result.stdout)
         record=json.loads((self.folder/'receipt.json').read_text())
@@ -163,10 +166,8 @@ workflow.save=failing"""
     def test_exit_during_observation_commit_preserves_evidence_and_retry(self):
         for after in [False,True]:
             self.rescan();action=self.large_hosts(count=1)[0]
-            stop="    if dst.parent.name=='receipt-observations':os._exit(76)"
-            rename='    real(src,dst)'
-            body=[rename,stop] if after else [stop,rename]
-            injection='\n'.join(['import core','real=core.exclusive_move','def stopping(src,dst):',*body,'core.exclusive_move=stopping'])
+            stop="if dst.parent.name=='receipt-observations':os._exit(76)"
+            injection='import core\ncore.exclusive_move=fault(core.exclusive_move,'+('after' if after else 'before')+'='+repr(stop)+')'
             result=self.step(ok=False,observed=self.observation(True,id=action['id'],state=action['before']),inject=injection)
             self.assertNotIn('dispatch_granted',result.stdout)
             self.assertEqual(json.loads((self.folder/'receipt.json').read_text())['status'],'ready')
@@ -270,32 +271,20 @@ else:sys.exit(5)
 
     def test_edit_race_after_check_preserves_writer(self):
         self.plan(self.edit())
-        self.step(ok=False,inject="""real=local_ops.move
-def racing(src,dst):
-    if src.name=='AGENTS.md':src.write_text('Intervening writer')
-    real(src,dst)
-local_ops.move=racing""")
+        self.step(ok=False,inject='local_ops.move=fault(local_ops.move, before="if src.name == \'AGENTS.md\':\\n    src.write_text(\'Intervening writer\')")')
         self.assertEqual((self.project/'AGENTS.md').read_text(),'Intervening writer')
         self.assertEqual(json.loads((self.folder/'receipt.json').read_text())['status'],'blocked')
 
     def test_occupied_publication_refuses_overwrite(self):
         self.plan(self.edit())
-        self.step(ok=False,inject="""real=local_ops.move
-def racing(src,dst):
-    if src.name=='proposed':dst.write_text('New occupant')
-    real(src,dst)
-local_ops.move=racing""")
+        self.step(ok=False,inject='local_ops.move=fault(local_ops.move, before="if src.name == \'proposed\':\\n    dst.write_text(\'New occupant\')")')
         self.assertEqual((self.project/'AGENTS.md').read_text(),'New occupant')
         plan=json.loads((self.folder/'plan.json').read_text())
         self.assertEqual((Path(plan['actions'][0]['recovery'])/'captured').read_text(),'Original reviewed rule.\n')
 
     def test_captured_old_handle_drift_stops_later_write(self):
         self.plan(self.edit(),self.edit('later.md','create'))
-        self.step(ok=False,inject="""real=local_ops.move
-def racing(src,dst):
-    real(src,dst)
-    if src.name=='proposed':(src.parent/'captured').write_text('Old handle changed object')
-local_ops.move=racing""")
+        self.step(ok=False,inject='local_ops.move=fault(local_ops.move, after="if src.name == \'proposed\':\\n    (src.parent / \'captured\').write_text(\'Old handle changed object\')")')
         self.assertFalse((self.project/'later.md').exists())
         plan=json.loads((self.folder/'plan.json').read_text())
         self.assertEqual((Path(plan['actions'][0]['recovery'])/'captured').read_text(),'Old handle changed object')
@@ -417,9 +406,7 @@ local_ops.move=racing""")
         self.assertEqual(json.loads((self.folder/'receipt.json').read_text())['cursor'],0)
 
     def test_rich_archive_binds_unchecked_comments(self):
-        for base in [self.home,self.project]:
-            skill=base/'.agents/skills/pair';skill.mkdir(parents=True)
-            (skill/'SKILL.md').write_text('---\nname: pair\n---\nFixture rule.\n')
+        self.pair('pair',body='---\nname: pair\n---\nFixture rule.\n',assets=False)
         folder=Path(self.cli('detox','scan','--project',self.project).stdout.strip()).parent
         data=json.loads((folder/'findings.json').read_text());key=next(iter(json.loads((folder/'audit.json').read_text())['actions']))
         other=next(f['id'] for f in data['items'] if f['id']!=key)
@@ -444,11 +431,8 @@ local_ops.move=racing""")
 
     def test_mixed_archive_preflight_and_authorized_undo(self):
         for name in ['alpha','beta']:
-            for base in [self.home,self.project]:
-                skill=base/'.agents/skills'/name;skill.mkdir(parents=True)
-                (skill/'SKILL.md').write_text(f'---\nname: {name}\n---\nRule for {name}.\n')
-        self.folder=Path(self.cli('detox','scan','--project',self.project).stdout.strip()).parent
-        self.run=self.folder.name
+            self.pair(name,body=f'---\nname: {name}\n---\nRule for {name}.\n',assets=False)
+        self.rescan()
         ids=list(json.loads((self.folder/'audit.json').read_text())['actions'])
         self.plan(*[dict(kind='archive',id=key,reason='Exact fixture duplicate') for key in ids])
         beta=self.project/'.agents/skills/beta/SKILL.md';original=beta.read_text();beta.write_text('Changed second bundle')
@@ -461,10 +445,8 @@ local_ops.move=racing""")
         self.assertEqual(beta.read_text(),original)
 
     def test_mixed_archive_kept_dependency_fences_another_plan(self):
-        for base in [self.home,self.project]:
-            skill=base/'.agents/skills/shared';skill.mkdir(parents=True)
-            (skill/'SKILL.md').write_text('---\nname: shared\n---\nRetained fixture.\n')
-        self.folder=Path(self.cli('detox','scan','--project',self.project).stdout.strip()).parent;self.run=self.folder.name
+        self.pair('shared',body='---\nname: shared\n---\nRetained fixture.\n',assets=False)
+        self.rescan()
         key=next(iter(json.loads((self.folder/'audit.json').read_text())['actions']))
         self.plan(dict(kind='archive',id=key,reason='Fixture duplicate'),self.host(),self.edit('later.md','create'))
         self.step();self.step(observed=self.observation(True))
@@ -505,10 +487,8 @@ local_ops.move=racing""")
         self.assertEqual((source/'SKILL.md').read_text(),'---\nname: obsolete\n---\nDistinct rule.\n')
 
     def test_direct_undo_interrupted_mixed_archive(self):
-        for base in [self.home,self.project]:
-            skill=base/'.agents/skills/pair';skill.mkdir(parents=True)
-            (skill/'SKILL.md').write_text('---\nname: pair\n---\nExact fixture.\n')
-        self.folder=Path(self.cli('detox','scan','--project',self.project).stdout.strip()).parent;self.run=self.folder.name
+        self.pair('pair',body='---\nname: pair\n---\nExact fixture.\n',assets=False)
+        self.rescan()
         key=next(iter(json.loads((self.folder/'audit.json').read_text())['actions']))
         self.plan(dict(kind='archive',id=key,reason='Fixture duplicate'),self.edit('later.md','create'))
         self.step(ok=False,inject=self.interrupted_move('True', before=False, code=75))
@@ -536,11 +516,7 @@ local_ops.move=racing""")
 
     def test_create_undo_new_occupant_keeps_gate_closed(self):
         self.plan(self.edit('new.md','create'));self.step()
-        self.step('undo',ok=False,inject="""real=local_ops.move
-def racing(src,dst):
-    real(src,dst)
-    if dst.name=='undo-published':src.write_text('New occupant')
-local_ops.move=racing""")
+        self.step('undo',ok=False,inject='local_ops.move=fault(local_ops.move, after="if dst.name == \'undo-published\':\\n    src.write_text(\'New occupant\')")')
         self.assertEqual((self.project/'new.md').read_text(),'New occupant')
         self.step(ok=False)
 
@@ -584,18 +560,12 @@ local_ops.move=racing""")
 
     def test_legacy_partial_undo_ignores_untouched_changed_item(self):
         for name in ['alpha','beta']:
-            for base in [self.home,self.project]:
-                skill=base/'.agents/skills'/name;skill.mkdir(parents=True)
-                (skill/'SKILL.md').write_text(f'---\nname: {name}\n---\nFixture {name}.\n')
+            self.pair(name,body=f'---\nname: {name}\n---\nFixture {name}.\n',assets=False)
         folder=Path(self.cli('detox','scan','--project',self.project).stdout.strip()).parent
         selected=self.cli('detox','select','--run',folder.name,'--item',1,'--item',2).stdout.strip()
         args=['--run',folder.name,'--selection',selected]
         token=self.cli('detox','preview',*args).stdout.split()[-1]
-        self.cli('detox','apply',*args,'--confirm',token,ok=False,inject="""real=journal.safe_rename
-def failing(src,dst):
-    if src.name=='beta':raise OSError('Fixture second move failure')
-    real(src,dst)
-journal.safe_rename=failing""")
+        self.cli('detox','apply',*args,'--confirm',token,ok=False,inject='journal.safe_rename=fault(journal.safe_rename, before="if src.name == \'beta\':\\n    raise OSError(\'Fixture second move failure\')")')
         untouched=self.project/'.agents/skills/beta/SKILL.md';untouched.write_text('External new beta rule')
         self.cli('detox','undo','--run',folder.name,'--confirm',token)
         self.assertTrue((self.project/'.agents/skills/alpha/SKILL.md').exists())
@@ -649,11 +619,7 @@ journal.safe_rename=failing""")
         selected=self.cli('detox','select','--run',self.run,'--item',1).stdout.strip()
         args=['--run',self.run,'--selection',selected]
         token=self.cli('detox','preview',*args).stdout.split()[-1]
-        self.cli('detox','apply',*args,'--confirm',token,ok=False,inject="""real=journal.safe_rename
-def stopping(src,dst):
-    real(src,dst)
-    os._exit(75)
-journal.safe_rename=stopping""")
+        self.cli('detox','apply',*args,'--confirm',token,ok=False,inject="journal.safe_rename=fault(journal.safe_rename, after='os._exit(75)')")
         path=self.folder/'audit.json';audit=json.loads(path.read_text());audit['version']=2;path.write_text(json.dumps(audit))
         for name in ['findings.json','run.json','observations.json']:
             (self.folder/name).unlink()

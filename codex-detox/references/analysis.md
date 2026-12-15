@@ -1,82 +1,75 @@
-# Five-area analysis guide
+# Analyze all five areas
 
-Keep evidence references, observation dates, windows, scope and uncertainty beside each conclusion.
-Use local files for offline checks; use supported metadata tools when current account evidence is necessary.
-Summarize every area even when its evidence is unavailable. Do not include credentials, chat bodies or task prompts in reports.
+Retain source, date, scope, review window and uncertainty beside conclusions.
+Use local evidence offline; obtain supported account metadata when necessary.
+Summarize every area, including unavailable evidence; omit credentials, conversation bodies and task prompts.
+Keep 30-day review and 7-day pin windows configurable; never derive execution permission from a window.
 
 ## Interface
 
-- Review scoped unarchived chat metadata for one-off/test candidates and the visible inactivity window; exclude scheduled runs.
-- Propose topic groups only for confirmed active folders. List exact chat IDs/titles and previous memberships before moving anything.
-- Flag missing folders and obsolete test groups; do not silently organize another project's chats.
-- Review old pins and recent active unpinned chats. A suggested pin must preserve known previous group/pin state.
-- Review artifact titles, duplication and actual update timestamps. Never relabel an update date as last opened.
-- Inventory each observed mod/plugin, purpose, enabled state and evidence. Distinguish Keep, disable, backup removal and permanent uninstall.
+1. Review scoped unarchived chats for one-off/test/inactive candidates; exclude scheduled runs.
+2. Propose topic groups for confirmed active folders; record chat IDs, titles and previous memberships.
+   Flag missing folders and obsolete test groups; confirm additional scope before organizing.
+3. Review old pins and recent active unpinned chats; preserve previous pin/group state.
+4. Compare artifact titles, duplicates and actual update dates; never substitute update dates for opening history.
+5. Inventory observed mods/plugins, purpose and enabled state; distinguish Keep, disable, reversible backup and permanent uninstall.
 
-Chat/sidebar/artifact changes contribute no asserted recurring-context savings.
-Archive is distinct from permanent deletion. Supported controls and independent readback are prerequisites for either action.
+Distinguish archive from deletion; require supported controls and independent readback.
+Assign zero asserted recurring-context savings to chat, sidebar and artifact changes.
 
 ## Memory and routing
 
-- Read effective global/project instructions, available memory files and exact route/index targets within confirmed scope.
-- Cite repetition with file/line locations. A semantic conflict needs both contrary rules, their scope and known age evidence.
-- Infer project purpose from root guidance, top folders and relevant recent files; cite the inspected sources.
-- Propose missing root guidance, shorter routes, repaired targets and missing important-folder coverage with exact diffs.
-- Check important top folders lacking guidance/indexes, recent-context contradictions and missing project paths.
-- Review available recent user preference evidence without exporting conversation bodies into reports.
-- Offer Keep A, Keep B or Ask me for unresolved conflict. Modification date alone never chooses the winning rule.
-
-Use guarded edit/create for eligible local files after exact approval. Keep unsupported host-only memory changes pending.
-Scope semantic analysis explicitly; an uninspected file cannot support a claim that no conflict exists.
+1. Read effective global instructions and available memory; cite exact file/line evidence.
+2. Review project purpose, root guidance, route targets, missing paths and important top-folder guidance/indexes.
+   Inspect relevant recent files, contradictory recent context and available preference evidence without exporting conversation bodies.
+   Propose exact repair/create diffs; never infer absence of conflicts from uninspected files.
+3. Cite both contrary rules, scope and known age; offer Keep A, Keep B or Ask me.
+   Never select a winner from modification time alone; distinguish repetition from semantic conflict.
 
 ## Skills
 
-- Reconcile effective host-loaded skills with personal/project/ancestor files, plugins, managed/custom stores and linked/stored-only copies.
-- Group every observed loaded skill by evidence-based purpose. Show category, location, observed last use, footprint and recommendation.
-- Compare complete use windows across available host surfaces. Later credible use evidence wins over an incomplete collector's omission.
-- Review unused candidates only when observed history supports that conclusion; missing logs stay unknown.
-- Compare whole bundles, including helpers/assets/empty directories/modes, activation scope and path dependencies before consolidation.
-- Review overlaps, contradictory rules and lost behavior with source evidence; matching names never establish semantic replacement.
-- Cite unintended-trigger observations and the affected chat metadata. Recommend manual-only only when target-host support is verified.
-- Review the largest measured description footprints and unused plugins without counting catalog copies as loaded.
+1. Reconcile effective host-loaded inventory with personal/project/ancestor, plugin, managed, custom, linked and stored-only copies.
+   Group observed skills by purpose; show category, location, last use, footprint and recommendation with evidence.
+2. Compare complete available use windows; prefer later credible use over incomplete collector omissions.
+   Keep missing logs unknown; require positive removal evidence and dependency review for user-owned backups.
+3. Compare whole bundles, helpers, assets, empty directories, modes, activation scope and path dependencies before consolidation.
+4. Cite overlapping/contradictory rules and lost behavior; never infer replacement from matching names.
+5. Cite unintended triggers and affected chat metadata; verify host support before proposing manual-only activation.
+   Check `policy.allow_implicit_invocation: false` in `agents/openai.yaml`; distinguish explicit invocation from implicit discovery.
+6. Review largest measured descriptions; distinguish stored, effective loaded, recurring and deferred/on-use footprints.
+7. Review unused plugins from observed history/state; never count catalog copies as loaded.
 
-User-owned standard skills can use guarded backup after positive evidence and dependency review.
-Keep uncertain, tracked, self, linked, managed, incomplete or unsupported locations out of automatic moves.
-The documented invocation-policy candidate is `policy.allow_implicit_invocation: false` in `agents/openai.yaml`.
-Verify current target-host behavior before claiming it works; explicit invocation and implicit discovery have different effects.
+Keep tracked, self, linked, managed, incomplete, uncertain and unsupported bundles outside automatic moves.
 
 ## Connectors
 
-- Inventory every observed service's identity/kind, recurring footprint, deferred schema, tool count, last use, auth/state and permissions.
-- Declarations and disabled configuration are local evidence, not connection success or remote permission revocation.
-- Review complete observed use windows for unused candidates; show failed/auth-needed evidence and normal reconnect needs.
-- Compare heavy services by supported current loading evidence. Keep recurring context separate from on-use schema loading.
-- Identify duplicate-service candidates using service identity, permissions and purpose, rather than similar names alone.
-- List write-capable create/update/delete/send concerns, with source evidence; verify provider controls before reducing access.
-- Compare simpler CLI/integration alternatives only where useful; any build, paid service or external call needs separate authorization.
-
-No generic provider disable/reconnect/permission control is presumed. Name unavailable controls and their impact instead of inventing UI paths.
+1. Inventory observed service identity/kind, recurring/deferred footprint, tool count, last use, auth/state and permissions.
+2. Review complete use windows before unused proposals; distinguish local declarations from live connections and remote revocation.
+3. Explain observed failures and normal reconnect needs; verify actual auth controls instead of inventing UI paths.
+4. Compare supported current loading evidence; separate recurring context from deferred/on-use schema size.
+5. Verify duplicate-service identity, purpose and permissions; never rely on similar names.
+6. Compare useful simpler CLI/integration alternatives; obtain separate authorization for builds, paid services and external calls.
+7. Cite create/update/delete/send permissions; verify provider controls before reducing remote access.
 
 ## Scheduled work
 
-- Inventory every observed provider/task, enabled state, folder associations, last run, history window, failures and actual model evidence.
-- Distinguish failing, mixed, healthy, paused and missing-history tasks. Report real errors; absence of runs proves no failure.
-- Review stale or no-longer-useful candidates against confirmed project/folder/tool dependencies, preserving uncertainty.
-- Review outdated model and workload-fit suggestions using current applicable provider evidence, without changing the main model/effort.
-- Separate enabled-only pause/resume from prompt/model/other edits and irreversible deletion.
-- Preserve exact provider/ID/title, unrelated fields, permission, before-state and independent after-read for each selected change.
-- Check matching enabled and paused audit tasks before an opt-in recurring proposal; creation requires an actual request and readback.
+1. Inventory every observed provider/task, enabled state, folders, last run, history window, failures and actual model.
+2. Distinguish failing, mixed, healthy, paused and missing-history tasks; never infer failure from absent runs.
+3. Assess stale/no-longer-useful candidates from actual history; separate pause/resume, prompt/model edits and irreversible deletion.
+4. Verify project/folder/tool dependencies; retain uncertainty where evidence remains missing.
+5. Use current applicable provider evidence for outdated-model suggestions; preserve the main model and effort.
+6. Explain optional workload-fit recommendations; preserve unrelated fields and exact provider/ID/title during approved edits.
 
-Scheduled audits reuse recorded confirmed scope or state discovery-only scope. They report findings and stop before cleanup.
+Before requested recurrence, check matching enabled and paused tasks, verify provider identity, then independently read back creation.
+Reuse recorded confirmed scope or label discovery-only scope; never invent a user answer.
+Make recurring audits report-only; stop before cleanup.
 
 ## Usage and prospective impact
 
-Keep observed input, cached input and output counts separate from text-size estimates, rate limits and unknown billed cost.
-For each figure retain source, window, method, loading scope and precision. Byte/character counts are not measured model tokens.
-Show recurring loaded footprint separately from full deferred/on-use schema size; missing Codex loading evidence stays unknown.
-Bind prospective recurring impact to the selected action, actual effective loading and unique target.
-Keep, stored-only, chat/sidebar/artifact and schedule choices contribute zero asserted recurring-context savings.
-Unknown loading/footprint remains unknown. Manual-only does not automatically save a description that remains listed.
-Reject conflicting alternatives; count repeated representations of the same selected target once.
-Do not add overlapping category/total values. Explain incompatible sources/windows and any figure exceeding a comparable measured category total.
-Report candidate impact as conditional, never causal savings or money saved without accepted comparable evidence.
+Separate observed input, cached input and output counts from estimates, rate limits and unknown billed cost.
+Retain source, window, method, loading scope and precision; never equate bytes/characters with measured model tokens.
+Bind prospective recurring impact to selected actions, effective loading and unique targets; retain unknown footprint/loading as unknown.
+Assign zero asserted recurring savings to Keep, stored-only, chat/sidebar/artifact and schedule choices.
+Never assume manual-only removes a listed description; reject conflicting alternatives and count each selected target once.
+Avoid overlapping category/total sums; explain incompatible sources/windows and estimates exceeding comparable measured totals.
+Describe candidate impact conditionally; claim causal or monetary savings only from accepted comparable evidence.

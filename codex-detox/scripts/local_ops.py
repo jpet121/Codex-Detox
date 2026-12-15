@@ -1,11 +1,11 @@
-"""Capture, compare and publish user-owned local changes without replacement."""
+"""Capture, compare, publish and restore user-owned local changes exclusively."""
 import hashlib
 import json
 from pathlib import Path
 
 from core import PERSONAL, guarded, read_bytes, exclusive_move, write_exclusive, save, file_identity, object_fields, require_equal, require_items, require_bound, nonempty_text, observe_paths, expect_state, state_is, now
 from inventory import bundle, ownership
-from journal import validate_location, ARCHIVE_MODES
+from journal import validate_location, ARCHIVE_MODES, observed as backup_state
 
 move = exclusive_move
 
@@ -24,63 +24,38 @@ def scope_file(source, project):
     return source
 
 
-def prepare_file(spec, project, folder, index):
-    object_fields(spec,{
-        'kind':str,
-        'source':str,
-        'reason':str,
-        'proposed_file':str})
+def prepare_local(spec, project, folder, index):
     kind=spec['kind']
-    source=scope_file(Path(spec['source']),project)
-    recovery=source.parent/f'.codex-detox-recovery-{folder.name}-{index}'
-    before=file_identity(source) if kind=='edit' else None
-    if kind=='create' and source.exists():
-        raise ValueError('Create target is occupied')
-    original=read_bytes(source) if before else None
-    proposed=read_bytes(Path(spec['proposed_file']))
-    if before and hashlib.sha256(original).hexdigest()!=before['sha256']:
-        raise ValueError('Original changed during preview')
-    action={
-        'kind':kind,
-        'source':str(source),
-        'reason':spec['reason'],
-        'recovery':str(recovery),
-        'before':before,
-        'original_hex':original.hex() if before else None,
-        'proposed_hex':proposed.hex()}
+    fields={'confirmed_scope':str,'dependency_reviewed':bool,'evidence':list} if kind=='skill_backup' else {'proposed_file':str}
+    object_fields(spec,'kind source reason',**fields)
+    source=guarded(Path(spec['source']))
+    action=dict(kind=kind,source=str(source),reason=spec['reason'],recovery=str(source.parent/f'.codex-detox-recovery-{folder.name}-{index}'))
+    if kind=='skill_backup':
+        require_equal(source.parent in {project/'.agents/skills',PERSONAL},True,'Backup requires standard user-owned scope')
+        require_equal(source.name=='codex-detox',False,'The executing kit stays protected')
+        require_equal(spec['confirmed_scope'],str(source.parent),'Confirm the exact skill parent scope')
+        require_equal(spec['dependency_reviewed'],True,'Review skill dependencies before backup')
+        require_items(spec['evidence'])
+        for item in spec['evidence']:
+            nonempty_text(item,1048576)
+        reason=ownership(source)[0]
+        require_equal(reason,'',reason)
+        inspected=bundle(source)
+        require_equal(inspected['name']=='codex-detox',False,'The executing kit cannot back itself up')
+        action.update(fingerprint=inspected['fingerprint'],evidence=spec['evidence'])
+    else:
+        scope_file(source,project)
+        before=original=None
+        if kind=='edit':
+            before=file_identity(source)
+            original=read_bytes(source)
+            require_equal(hashlib.sha256(original).hexdigest(),before['sha256'],'Original changed during preview')
+        else:
+            require_equal(source.exists(),False,'Create target is occupied')
+        proposed=read_bytes(Path(spec['proposed_file']))
+        action.update(before=before,original_hex=original.hex() if original is not None else None,proposed_hex=proposed.hex())
     require_bound(len(json.dumps(action,ensure_ascii=False,indent=2).encode('utf-8')),1048576,'File snapshot exceeds private plan bound; handle manually')
     return action
-
-
-def prepare_backup(spec, project, folder, index):
-    object_fields(spec,{
-        'kind':str,
-        'source':str,
-        'reason':str,
-        'confirmed_scope':str,
-        'dependency_reviewed':bool,
-        'evidence':list})
-    source=guarded(Path(spec['source']))
-    if source.parent not in {project/'.agents/skills',PERSONAL} or source.name=='codex-detox':
-        raise ValueError('Backup requires standard user-owned scope; the executing kit stays protected')
-    require_equal(spec['confirmed_scope'],str(source.parent),'Confirm the exact skill parent scope')
-    require_equal(spec['dependency_reviewed'],True,'Review skill dependencies before backup')
-    require_items(spec['evidence'])
-    for item in spec['evidence']:
-        nonempty_text(item,1048576)
-    reason=ownership(source)[0]
-    if reason:
-        raise ValueError(reason)
-    inspected=bundle(source)
-    if inspected['name']=='codex-detox':
-        raise ValueError('The executing kit cannot back itself up')
-    return {
-        'kind':'skill_backup',
-        'source':str(source),
-        'reason':spec['reason'],
-        'recovery':str(source.parent/f'.codex-detox-recovery-{folder.name}-{index}'),
-        'fingerprint':inspected['fingerprint'],
-        'evidence':spec['evidence']}
 
 
 def file_state(action, step):
@@ -92,13 +67,6 @@ def file_state(action, step):
         'captured':(recovery/'captured',before),
         'proposed':(recovery/'proposed',proposed),
         'undo-published':(recovery/'undo-published',proposed)},file_identity)
-
-
-def backup_state(action):
-    paths={'source':Path(action['source']),'backup':Path(action.get('backup',action.get('recovery')))}
-    if 'keep' in action:
-        paths['keep']=Path(action['keep'])
-    return observe_paths({role:(path,action['fingerprint']) for role,path in paths.items()},bundle,field='fingerprint')
 
 
 def check_operation(action, project):
