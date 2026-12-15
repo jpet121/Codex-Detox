@@ -1,78 +1,67 @@
-"""Record a reversible pause plan. The host performs the authorized provider call."""
+"""Compatibility pause/resume ledger; Codex performs the actual provider call."""
 import argparse
 import json
-import re
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
-sys.dont_write_bytecode = True
-from inventory import STATE, checked, digest, put, small
-from journal import project_lock
+sys.dont_write_bytecode=True
+from core import run_path, load, load_receipt, save, digest, mutation_scope, fence, now, object_fields, nonempty_text
+from observations import store_observation, migrate_observations
 
 
-def read_observation(path):
-    item = json.loads(small(path.absolute()))
-    required = {"id", "title", "enabled"}
-    if (not isinstance(item, dict) or item.keys() != required or type(item["enabled"]) is not bool
-            or any(not isinstance(item[k], str) or not item[k].strip() for k in ("id", "title"))):
-        raise ValueError("Expected a task ID, title, and observed enabled boolean")
-    return item
-
-
-def _record_transition(folder, receipt, plan, token, observed, operation):
-    with project_lock(folder / "schedule-locks"):
-        record = json.loads(checked(receipt).read_text(encoding="utf-8")) if receipt.exists() else {
-            "plan":plan, "confirmation":token, "status":"new", "observations":[]}
-        if record["plan"] != plan:
-            raise ValueError("Receipt belongs to a different task plan")
-        state = record["status"]
-        allowed, expected, status = {
-            "prepare": (("new","pause-pending"),True,"pause-pending"),
-            "verify": (("pause-pending","paused"),False,"paused"),
-            "prepare-undo": (("paused","resume-pending"),False,"resume-pending"),
-            "verify-undo": (("resume-pending","resumed"),True,"resumed"),
-        }[operation]
-        matches = state in allowed and observed["enabled"] is expected
-        record["observations"].append({"timestamp":datetime.now(timezone.utc).isoformat(),
-                                       "step":operation, "enabled":observed["enabled"], "matched":matches})
-        if matches:
-            record["status"] = status
-        put(receipt,record)
+def transition(args, folder, value, plan):
+    receipt=folder/('schedule-'+digest(value['id'])+'.json')
+    project=load(folder/'audit.json')['project']
+    with mutation_scope(receipt,[project,('legacy-schedule',value['id'])]):
+        fence(folder,receipt)
+        record=load_receipt(receipt) if receipt.exists() else dict(plan=plan,status='new',observations=[],observation_storage='files-v1',observation_head=None,observation_count=0,confirmation=digest(plan))
+        if record['plan']!=plan:
+            raise ValueError('Schedule differs from bound plan')
+        migrate_observations(record,receipt)
+        operation=args.operation
+        allowed,expected,target={
+            'prepare':({'new'},True,'pause-pending'),
+            'verify':({'pause-pending','paused'},False,'paused'),
+            'prepare-undo':({'paused'},False,'resume-pending'),
+            'verify-undo':({'resume-pending','resumed'},True,'resumed')}[operation]
+        valid=record['status'] in allowed and value['enabled'] is expected
+        store_observation(record,receipt,dict(observed_at=now(),operation=operation,state=value,matched=valid,authority='caller-supplied; agent must retain actual fresh same-provider response'))
+        if valid:
+            record['status']=target
+        save(receipt,record)
+        save(folder/'fence.json',{'receipt':str(receipt)})
         print(receipt)
-        if not matches:
-            raise ValueError(f"Unexpected provider state or receipt phase ({state}). Review before continuing.")
-        print(status, file=sys.stderr)
+        if not valid:
+            raise ValueError('Unexpected schedule state/phase; observe and reconcile, never replay a pending dispatch')
+        if operation in {'prepare','prepare-undo'}:
+            print('Dispatch admission ONLY to this successful uninterrupted invocation, one enabled-only call. Readers/resumed actors are observation-only.',file=sys.stderr)
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=("preview", "prepare", "verify", "prepare-undo", "verify-undo"))
-    parser.add_argument("--run", required=True)
-    parser.add_argument("--observed", required=True, type=Path)
-    parser.add_argument("--confirm")
-    args = parser.parse_args()
-    if not re.fullmatch("[a-f0-9]{32}", args.run):
-        raise ValueError("Invalid run")
-    folder = checked(STATE / args.run)
-    if not (folder / "audit.json").is_file():
-        raise ValueError("Unknown audit run")
-    observed = read_observation(args.observed)
-    plan = {"run":args.run, "id":observed["id"], "title":observed["title"], "before":True, "after":False}
-    token = digest(plan)
-    receipt = folder / ("schedule-" + digest(observed["id"]) + ".json")
-    if args.operation == "preview":
-        if not observed["enabled"]:
-            raise ValueError("Task is already paused")
-        print(json.dumps(plan, indent=2), "\nConfirmation:", token)
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('operation',choices=['preview','prepare','verify','prepare-undo','verify-undo'])
+    parser.add_argument('--run',required=True)
+    parser.add_argument('--observed',type=Path,required=True)
+    parser.add_argument('--confirm')
+    args=parser.parse_args();folder=run_path(args.run)
+    value=load(args.observed)
+    object_fields(value,{'id':str,'title':str,'enabled':bool})
+    nonempty_text(value['id'],1048576)
+    nonempty_text(value['title'],1048576)
+    plan=dict(run=args.run,id=value['id'],title=value['title'],before=True,after=False)
+    if args.operation=='preview':
+        if not value['enabled']:
+            raise ValueError('Task already paused')
+        print(json.dumps(plan,indent=2))
+        print('Confirmation:',digest(plan))
         return
-    if args.confirm != token:
-        raise ValueError("Task identity or title differs from the approved preview")
-    _record_transition(folder, receipt, plan, token, observed, args.operation)
+    if args.confirm!=digest(plan):
+        raise ValueError('Wrong token or changed task identity/title')
+    transition(args,folder,value,plan)
 
 
-if __name__ == "__main__":
+if __name__=='__main__':
     try:
         main()
-    except (ValueError, OSError, KeyError, TypeError) as exc:
-        sys.exit(f"Schedule operation stopped: {exc}")
+    except (OSError,ValueError,TypeError,KeyError) as exc:
+        sys.exit(f'Schedule stopped: {exc}')

@@ -1,136 +1,152 @@
-"""Codex Detox command line. Python 3.11 or later."""
+"""Codex Detox public entry point; no account client or background execution."""
 import argparse
-import html
 import json
-import re
 import sys
 import uuid
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-from inventory import STATE, TEMPLATE, checked, digest, inventory, put, repo_metadata, small
-from journal import execute, project_lock
-
-def report(runpath, rows):
-    sections = []
-    numbers = {key: i for i, key in enumerate((r[3] for r in rows if r[3]), 1)}
-    for area in ("Skills", "Instructions", "Connectors", "Chats", "Schedules"):
-        items = []
-        for group, title, detail, key in rows:
-            if group == area:
-                choice = (f'<label><input type="checkbox" value="{key}"> Item {numbers[key]} · Archive project copy</label>' if key else "")
-                items.append(f"<article><strong>{html.escape(title)}</strong><pre>{html.escape(detail)}</pre>{choice}</article>")
-        sections.append(f"<section><h2>{area}</h2>" + ("".join(items) or "<p>No entries found in the scanned locations.</p>") + "</section>")
-    page = TEMPLATE.read_text(encoding="utf-8").replace("RUN_ID", runpath.name).replace("REPORT_ROWS", "".join(sections))
-    (runpath / "report.html").write_text(page, encoding="utf-8")
+from core import STATE, guarded, load, load_receipt, save, digest, run_path, now, require_equal, require_items
+from inventory import inventory
+from review import render, annotate, ingest, decode_selection
+from journal import archive, observed
 
 
-def _report_command(args, location, audit):
-    if args.command in ("list", "select"):
-        choices = list(audit["actions"])
-        if args.command == "list":
-            if not choices:
-                print("No eligible local archives.")
-            for idx, key in enumerate(choices, 1):
-                print(f"{idx}. Archive {audit['actions'][key]['source']}")
-            return
-        if not args.item or any(n < 1 or n > len(choices) for n in args.item) or len(set(args.item)) != len(args.item):
-            raise ValueError("Use distinct item numbers from the list")
-        selection = location / ("selection-" + uuid.uuid4().hex + ".json")
-        put(selection, dict(run=args.run, ids=[choices[n-1] for n in args.item]))
-        print(selection)
-        return
-    if args.command == "annotate":
-        if not args.notes:
-            raise ValueError("Supply a notes file")
-        notes = json.loads(small(args.notes.absolute()))
-        if not isinstance(notes, list):
-            raise ValueError("Expected a list of observations")
-        rows = json.loads((location / "rows.json").read_text(encoding="utf-8"))
-        for note in notes:
-            if (not isinstance(note, dict) or set(note) != {"area", "title", "detail"}
-                    or any(not isinstance(v, str) for v in note.values())
-                    or note["area"] not in {"Skills", "Instructions", "Chats", "Schedules", "Connectors"}):
-                raise ValueError("Invalid observation")
-            rows.append((note["area"], note["title"], note["detail"], ""))
-        report(location, rows)
-        print(location / "report.html")
-        return
+def scan(project):
+    project = guarded(project)
+    if not project.is_dir():
+        raise ValueError('Select an existing project folder')
+    run = uuid.uuid4().hex
+    folder = guarded(STATE/run)
+    if folder.is_relative_to(project):
+        raise ValueError('Private run storage must be outside the audited project; set CODEX_HOME')
+    folder.mkdir(parents=True,mode=0o700)
+    rows, actions = inventory(project,run)
+    save(folder/'audit.json',dict(version=3,project=str(project),actions=actions))
+    save(folder/'run.json',dict(run=run,project=str(project),observed_at=now(),host=sys.platform,scope=[str(project)],next='Review findings in Codex; no changes approved'))
+    save(folder/'observations.json',[])
+    render(folder,rows)
+    save(STATE/'latest.json',{'run':run,'project':str(project)})
+    print(folder/'report.html')
 
 
-def _archive_command(args, location, audit):
-    project = Path(audit["project"])
-    journal = location / "receipt.json"
-    if checked(project / ".codex-detox.lock").exists():
-        raise ValueError("Earlier Detox operation lock exists. Check its owner before retrying.")
-    if args.command == "undo":
-        receipt = json.loads(checked(journal).read_text(encoding="utf-8"))
-        selected = receipt["ids"]
+def list_actions(run):
+    audit=load(run_path(run)/'audit.json')
+    for index,action in enumerate(audit['actions'].values(),1):
+        print(f'{index}. Archive {action["source"]}')
+    if not audit['actions']:
+        print('No eligible project archives. Review the five-area report for other outcomes.')
+
+
+def select(run, item):
+    folder=run_path(run)
+    keys=list(load(folder/'audit.json')['actions'])
+    require_items(item)
+    require_equal(len(set(item)),len(item),'Use distinct listed item numbers')
+    require_equal(set(item).issubset(range(1,len(keys)+1)),True,'Use listed item numbers')
+    path=folder/('selection-'+uuid.uuid4().hex+'.json')
+    save(path,dict(run=run,ids=[keys[n-1] for n in item]))
+    print(path)
+
+
+def status(run):
+    folder=run_path(run)
+    print(json.dumps(load(folder/'run.json'),indent=2))
+    for file in ['receipt.json','fence.json']:
+        if (folder/file).exists():
+            print(file,json.dumps(load_receipt(folder/file),indent=2))
+    receipt=folder/'receipt.json'
+    if receipt.exists():
+        record=load_receipt(receipt)
+        if 'ids' in record:
+            audit=load(folder/'audit.json')
+            current={key:observed(audit['actions'][key],audit.get('version',1)==1) for key in record['ids']}
+            print('Current paths: '+json.dumps(current,indent=2))
+
+
+def latest():
+    print(json.dumps(load(STATE/'latest.json'),indent=2))
+
+
+def bind_archive(run, selection=None, undo=False):
+    folder=run_path(run)
+    audit=load(folder/'audit.json')
+    binding=None
+    if undo:
+        receipt=load_receipt(folder/'receipt.json')
+        ids=receipt['ids']
+        binding=receipt.get('review_binding')
+        comments=[]
     else:
-        if not args.selection:
-            raise ValueError("Supply the exported selection")
-        selection = json.loads(small(args.selection.absolute()))
-        if not isinstance(selection, dict):
-            raise ValueError("Expected a selection object")
-        selected = selection.get("ids")
-        if selection.get("run") != args.run or not isinstance(selected, list) or not selected:
-            raise ValueError("Empty selection or wrong run")
-    if any(not isinstance(k, str) or k not in audit["actions"] for k in selected) or len(set(selected)) != len(selected):
-        raise ValueError("Unknown or repeated action")
-    plan = [audit["actions"][k] for k in selected]
-    token = digest([args.run, selected, plan])
-    if args.command == "preview":
-        if audit.get("version") != 2:
-            raise ValueError("Use a fresh scan for preview and apply. Previous receipts support undo.")
-        current = inventory(project, args.run)[1]
-        if any(current.get(k) != a for k, a in zip(selected, plan)):
-            raise ValueError("The project changed. Scan again.")
-        print(json.dumps(plan, indent=2), "\nConfirmation:", token)
-        return
-    if args.confirm != token:
-        raise ValueError("Preview the exact plan and confirm it first")
-    meta = repo_metadata(project)
-    directory = meta / "codex-detox-backups" if meta else project / ".codex-detox-backups"
-    with project_lock(directory):
-        receipt = json.loads(checked(journal).read_text(encoding="utf-8")) if journal.exists() else None
-        execute(project, args.run, audit, selected, token, journal, receipt, args.command == "undo")
+        items,comments=decode_selection(folder,selection)
+        ids=[item['id'] for item in items if item['action']=='Archive project copy']
+        if load(selection).get('format')=='codex-detox-review-v2':
+            binding=dict(revision=load(folder/'findings.json')['revision'],items=items,comments=comments)
+    require_equal(set(ids).issubset(audit['actions']),True,'Unknown archive action')
+    require_equal(len(set(ids)),len(ids),'Repeated archive action')
+    plan=[audit['actions'][key] for key in ids]
+    token=digest([run,ids,plan]+([binding] if binding else []))
+    return dict(folder=folder,audit=audit,ids=ids,binding=binding,comments=comments,plan=plan,token=token)
+
+
+def preview(run, selection):
+    data=bind_archive(run,selection)
+    audit,folder=data['audit'],data['folder']
+    require_equal(audit.get('version'),3,'Old audit supports recovery only; scan again for new changes')
+    current=inventory(Path(audit['project']),run)[1]
+    if any(current.get(key)!=audit['actions'][key] for key in data['ids']):
+        raise ValueError('Sources changed; perform a fresh audit')
+    print(json.dumps(dict(actions=data['plan'],all_comments=data['comments'],effect='Project-local availability removed; retained personal scope may differ. Backups support undo.'),indent=2))
+    print('Confirmation:',data['token'])
+
+
+def apply(run, selection, confirm):
+    data=bind_archive(run,selection)
+    require_items(data['ids'])
+    require_equal(confirm,data['token'],'Preview exact plan and supply its confirmation')
+    if data['audit'].get('version')!=3:
+        require_equal(data['audit'].get('version'),2,'Old audit supports undo only')
+        require_equal((data['folder']/'receipt.json').is_file(),True,'Old audit requires an existing bound receipt to resume')
+    archive(data['folder'],data['audit'],data['ids'],confirm,binding=data['binding'])
+
+
+def undo(run, confirm):
+    data=bind_archive(run,undo=True)
+    require_items(data['ids'])
+    require_equal(confirm,data['token'],'Supply the original plan confirmation')
+    archive(data['folder'],data['audit'],data['ids'],confirm,undo=True,binding=data['binding'])
+
+
+COMMANDS={
+    'scan':(scan,{'--project':dict(type=Path,default=Path.cwd())}),
+    'latest':(latest,{}),
+    'list':(list_actions,{}),
+    'select':(select,{'--item':dict(type=int,action='append',required=True)}),
+    'annotate':(annotate,{'--notes':dict(type=Path,required=True)}),
+    'observe':(ingest,{'--notes':dict(type=Path,required=True)}),
+    'status':(status,{}),
+    'preview':(preview,{'--selection':dict(type=Path,required=True)}),
+    'apply':(apply,{'--selection':dict(type=Path,required=True),'--confirm':dict(required=True)}),
+    'undo':(undo,{'--confirm':dict(required=True)})}
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["scan", "list", "select", "annotate", "preview", "apply", "undo"])
-    parser.add_argument("--project", type=Path, default=Path.cwd())
-    parser.add_argument("--run")
-    parser.add_argument("--selection", type=Path)
-    parser.add_argument("--item", action="append", type=int)
-    parser.add_argument("--confirm")
-    parser.add_argument("--notes", type=Path)
-    args = parser.parse_args()
-    if args.command == "scan":
-        project = args.project.resolve(strict=True)
-        if not project.is_dir():
-            raise ValueError("Select a project directory")
-        run = uuid.uuid4().hex
-        location = checked(STATE / run)
-        location.mkdir(mode=0o700, parents=True)
-        rows, actions = inventory(project, run)
-        put(location / "audit.json", dict(version=2, project=str(project), actions=actions))
-        put(location / "rows.json", rows)
-        report(location, rows)
-        print(location / "report.html")
-        return
-    if not re.fullmatch("[a-f0-9]{32}", args.run or ""):
-        raise ValueError("Supply the scan run ID")
-    location = checked(STATE / args.run)
-    audit = json.loads(checked(location / "audit.json").read_text(encoding="utf-8"))
-    if args.command in ("list", "select", "annotate"):
-        _report_command(args, location, audit)
-    else:
-        _archive_command(args, location, audit)
+    parser=argparse.ArgumentParser(description=__doc__)
+    commands=parser.add_subparsers(required=True)
+    for name,(callback,flags) in COMMANDS.items():
+        command=commands.add_parser(name)
+        command.set_defaults(callback=callback)
+        if name not in {'scan','latest'}:
+            command.add_argument('--run',required=True)
+        for flag,options in flags.items():
+            command.add_argument(flag,**options)
+    arguments=vars(parser.parse_args())
+    callback=arguments.pop('callback')
+    callback(**arguments)
 
 
-if __name__ == "__main__":
+if __name__=='__main__':
     try:
         main()
-    except (ValueError, OSError, KeyError, TypeError) as error:
-        sys.exit(f"Detox stopped: {error}")
+    except (ValueError,OSError,KeyError,TypeError,UnicodeError) as exc:
+        sys.exit(f'Detox stopped: {exc}')

@@ -1,183 +1,157 @@
-"""Verify actual paths before reporting or performing a reversible move."""
-import ctypes
+"""Archive compatibility and observation-based recovery, with exclusive moves."""
 import os
 import stat
 import sys
-from contextlib import contextmanager
 from pathlib import Path
 
-from inventory import PERSONAL, checked, digest, git_check, inspect_skill, put, small
+from core import PERSONAL, digest, guarded, read_bytes, save, load_receipt, exclusive_move, mutation_scope, fence, action_targets, reject_overlaps, append_unique, observe_paths, require_equal, require_items, format_state
+from inventory import bundle, ownership, git_checked, ancestry
+
+# Public compatibility seam retained for original process-exit/failure assertions.
+safe_rename = exclusive_move
+ARCHIVE_MODES={
+    False:dict(stride=1,direction='apply',running='applying',finished='applied',phase='moving',source='source',target='backup'),
+    True:dict(stride=-1,direction='undo',running='restoring',finished='restored',phase='undo-moving',source='backup',target='source')}
 
 
-def signature(path, legacy):
-    if legacy:
-        if set(path.iterdir()) != {path / "SKILL.md"}:
-            raise ValueError("Legacy backup contains additional entries")
-        file = path / "SKILL.md"
-        return digest([small(file).hex(), stat.S_IMODE(file.stat().st_mode)])
-    return inspect_skill(path)[2]
-
-
-def observe(action, legacy):
-    def state(key):
+def observed(action, legacy=False):
+    if not legacy:
+        paths={name:(Path(action[name]),action['fingerprint']) for name in ['source','backup','keep']}
+        return observe_paths(paths,bundle,field='fingerprint')
+    result={}
+    for role in ['source','backup','keep']:
         try:
-            path = checked(Path(action[key]))
+            path=guarded(Path(action[role]))
             if not path.exists():
-                return "absent"
-            return "match" if signature(path, legacy) == action["fingerprint"] else "changed"
-        except (ValueError, OSError) as exc:
-            return f"unverified ({exc})"
-    return {key: state(key) for key in ("source", "backup", "keep")}
+                result[role]='absent'
+                continue
+            require_equal(set(path.iterdir()),{path/'SKILL.md'},'Legacy receipt only supports a single SKILL.md')
+            file=path/'SKILL.md'
+            fingerprint=digest([read_bytes(file).hex(),stat.S_IMODE(file.stat().st_mode)])
+            result[role]='match' if fingerprint==action['fingerprint'] else 'changed'
+        except (ValueError,OSError,UnicodeError) as exc:
+            result[role]=f'unverified: {exc}'
+    return result
 
 
-def expected(state, archived):
-    a, b = ("absent", "match") if archived else ("match", "absent")
-    return state["source"] == a and state["backup"] == b
+def validate_location(action, project, run, undo):
+    require_equal(set(action),{'source','backup','keep','fingerprint'},'Invalid archive action fields')
+    source,backup,keep=[guarded(Path(action[k])) for k in ['source','backup','keep']]
+    require_equal((source.parent,keep.parent),(project/'.agents/skills',PERSONAL),'Archive source/retained scope invalid')
+    require_equal(source==keep,False,'Archive source must differ from retained bundle')
+    require_equal(source.name=='codex-detox',False,'Executing kit stays protected')
+    reason,metadata=ownership(source)
+    if not undo:
+        require_equal(reason,'',reason)
+    if undo and metadata is None:
+        root=ancestry(project)[0]
+        if (root/'.git').exists():
+            metadata=guarded(Path(os.fsdecode(git_checked(root,'rev-parse','--absolute-git-dir').stdout.rstrip(b'\r\n'))))
+    base=metadata/'codex-detox-backups' if metadata else project/'.codex-detox-backups'
+    require_equal(backup,base/run/source.name,'Archive backup location no longer matches scope')
 
 
-def safe_rename(source, target):
-    """Refuse an occupied destination even if it appeared after the last check."""
-    if os.name == "nt":
-        source.rename(target)
-        return
-    libc = ctypes.CDLL(None, use_errno=True)
-    if sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
-        result = libc.renameat2(-100, os.fsencode(source), -100, os.fsencode(target), 1)
-    elif sys.platform == "darwin" and hasattr(libc, "renamex_np"):
-        result = libc.renamex_np(os.fsencode(source), os.fsencode(target), 4)
-    else:
-        raise ValueError("Exclusive rename unavailable on this platform")
-    if result:
-        code = ctypes.get_errno()
-        raise OSError(code, os.strerror(code), str(target))
+def settle_move(record, key, action, legacy):
+    state=observed(action,legacy)
+    location={('match','absent'):'source',('absent','match'):'backup'}.get((state['source'],state['backup']),'ambiguous')
+    pending=record.get('pending',{})
+    if pending.get('id')==key:
+        require_items(location in {'source','backup'},f'Interrupted move unresolved: {state}')
+        direction=pending['direction']
+        completed_at={'apply':'backup','undo':'source'}
+        if location==completed_at[direction]:
+            append_unique(record[{'apply':'completed','undo':'restored'}[direction]],key)
+        record.pop('pending')
+    if legacy and location=='backup':
+        append_unique(record['completed'],key)
+    return state,location
 
 
-@contextmanager
-def project_lock(directory):
-    # OS releases the lock on process exit. Keep the lock file to avoid inode races.
-    checked(directory).mkdir(mode=0o700, parents=True, exist_ok=True)
-    with checked(directory / "operation.lock").open("a+b") as handle:
-        if os.name == "nt":
-            import msvcrt
-            if handle.tell() == 0:
-                handle.write(b"0")
-                handle.flush()
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield
-
-
-def verify_paths(action, project, run, legacy, applying):
-    source, backup, keep = (checked(Path(action[k])) for k in ("source", "backup", "keep"))
-    if source.parent != project / ".agents/skills" or keep.parent != PERSONAL or keep == source:
-        raise ValueError("Unexpected skill source or retained personal path")
-    reason, meta = git_check(source)
-    if applying and reason:
-        raise ValueError(f"{source}: {reason}")
-    local = project / ".codex-detox-backups" / run / source.name
-    if backup != local:
-        # For restoration the file may now be tracked. Verify the metadata directory independently.
-        if not applying and meta is None:
-            from inventory import repo_metadata
-            meta = repo_metadata(project)
-        if legacy or not meta or backup != meta / "codex-detox-backups" / run / source.name:
-            raise ValueError(f"Unexpected backup location: {backup}")
-    elif applying and meta:
-        raise ValueError("Project repository changed. Run a fresh audit.")
-
-
-def _validator(project, run, audit, receipt, reverse):
-    legacy = audit.get("version", 1) == 1
-    actions = audit["actions"]
-    def validate(key):
-        action = actions[key]
-        verify_paths(action, project, run, legacy, not reverse)
-        state = observe(action, legacy)
-        # Resolve an interrupted rename only if intent was durably recorded.
-        intent = receipt.get("pending")
-        if intent and intent["id"] == key:
-            was_apply = intent["direction"] == "apply"
-            if expected(state, was_apply):
-                done = receipt["completed" if was_apply else "restored"]
-                if key not in done:
-                    done.append(key)
-                receipt.pop("pending")
-            elif expected(state, not was_apply):
-                receipt.pop("pending")
-            else:
-                raise ValueError(f"Interrupted move needs review at {action['source']}: {state}")
-        if legacy and reverse and key not in receipt["completed"] and expected(state, True):
-            receipt["completed"].append(key)
-        was_moved = key in receipt["completed"] and key not in receipt["restored"]
-        if reverse and was_moved and expected(state, False):
-            receipt.setdefault("already_restored", []).append(key)
-            receipt["restored"].append(key)
+def reconcile_item(record, key, action, observation, undo):
+    state,location=observation
+    if undo:
+        if key not in record['completed']:
             return False
-        if reverse and key not in receipt["completed"]:
+        if key in record['restored']:
+            require_equal(location,'source',f'Restored path later changed: {state}')
             return False
-        if not expected(state, was_moved) or (not reverse and state["keep"] != "match"):
-            raise ValueError(f"Observed path state differs at {action['source']}: {state}")
-        return was_moved if reverse else not was_moved
-    return validate
+        if location=='source':
+            append_unique(record.setdefault('already_restored',[]),key)
+            append_unique(record['restored'],key)
+    expected='source'
+    if key in record['completed']:
+        expected='backup'
+    if key in record['restored']:
+        expected='source'
+    require_equal(location,expected,f'Path state differs: {action["source"]}: {format_state(state)}')
+    if not undo:
+        require_equal(state['keep'],'match','Retained bundle changed or unavailable')
+    return {'apply':expected=='source','undo':expected=='backup'}[record['direction']]
 
 
-def _move_items(ordered, actions, receipt, validate, journal, reverse):
-    direction = receipt["direction"]
-    # Preflight every item before moving the first one.
-    for key in ordered:
-        validate(key)
-    put(journal, receipt)
-    for key in ordered:
-        if not validate(key):
-            continue
-        action = actions[key]
-        source, backup = (Path(action[k]) for k in ("source", "backup"))
-        src, dst = (backup, source) if reverse else (source, backup)
-        checked(dst.parent).mkdir(mode=0o700, parents=True, exist_ok=True)
-        receipt["pending"] = {"id": key, "direction": direction}
-        put(journal, receipt)
-        safe_rename(src, dst)
-        validate(key)
-        put(journal, receipt)
-    for key in ordered:
-        if validate(key):
-            raise ValueError("Requested state was not reached")
+def archive(folder, audit, ids, token, undo=False, binding=None):
+    path=folder/'receipt.json'
+    project=guarded(Path(audit['project']))
+    actions=audit['actions']
+    reject_overlaps([actions[k] for k in ids])
+    legacy=audit.get('version',1)==1
+    require_equal((project/'.codex-detox.lock').exists(),False,'Earlier operation lock present; inspect its owner before recovery')
+    require_equal((legacy,undo)==(True,False),False,'Legacy records support recovery only')
+    record=load_receipt(path) if path.exists() else dict(
+        ids=ids,
+        plan=[actions[k] for k in ids],
+        confirmation=token,
+        completed=[],
+        restored=[],
+        approval_ref='Explicit caller invocation with exact --confirm; not independent proof of user authority')
+    if binding is not None:
+        record['review_binding']=binding
+    require_equal((record.get('ids'),record.get('confirmation')),(ids,token),'Existing receipt belongs to another plan')
+    require_equal(record.get('format')=='codex-detox-plan-v3',False,'Existing receipt belongs to a mixed plan')
+    if not undo:
+        require_equal(record.get('direction')=='undo',False,'Undo started; new cleanup needs a fresh audit')
+    targets=[project,*action_targets([actions[k] for k in ids],dependencies=True)]
+    with mutation_scope(path,targets):
+        fence(folder,path)
+        perform_archive(folder,audit,ids,record,undo,legacy)
 
 
-def execute(project, run, audit, ids, token, journal, receipt, reverse):
-    legacy = audit.get("version", 1) == 1
-    if legacy and not reverse:
-        raise ValueError("Use a fresh scan for apply. Existing receipts still support undo.")
-    if receipt and (receipt["ids"] != ids or receipt["confirmation"] != token):
-        raise ValueError("Selection differs from this run's existing receipt")
-    if receipt and not reverse and (receipt.get("direction") == "undo" or receipt["status"] in ("restoring", "restored")):
-        raise ValueError("Undo has started. Run a new scan for further cleanup.")
-    if not receipt:
-        receipt = dict(ids=ids, confirmation=token, plan=[audit["actions"][k] for k in ids],
-                       completed=[], restored=[])
-    actions = audit["actions"]
-    direction = "undo" if reverse else "apply"
-    validate = _validator(project, run, audit, receipt, reverse)
+def perform_archive(folder, audit, ids, record, undo, legacy):
+    path,project=folder/'receipt.json',Path(audit['project'])
+    mode=ARCHIVE_MODES[undo]
+    ordered=ids[::mode['stride']]
+    record.update(direction=mode['direction'],status=mode['running'])
     try:
-        receipt["direction"] = direction
-        receipt["status"] = "restoring" if reverse else "applying"
-        receipt.pop("error", None)
-        ordered = list(reversed(ids)) if reverse else ids
-        _move_items(ordered, actions, receipt, validate, journal, reverse)
-        receipt["status"] = "restored" if reverse else "applied"
-    except (OSError, ValueError) as exc:
-        receipt.update(status="blocked", error=str(exc))
+        for key in ordered:
+            action=audit['actions'][key]
+            validate_location(action,project,folder.name,undo)
+            reconcile_item(record,key,action,settle_move(record,key,action,legacy),undo)
+        save(path,record)
+        for key in ordered:
+            action=audit['actions'][key]
+            validate_location(action,project,folder.name,undo)
+            if not reconcile_item(record,key,action,settle_move(record,key,action,legacy),undo):
+                continue
+            src,dst=Path(action[mode['source']]),Path(action[mode['target']])
+            guarded(dst.parent).mkdir(parents=True,exist_ok=True,mode=0o700)
+            record['pending']={'id':key,'direction':record['direction']}
+            save(path,record)
+            safe_rename(src,dst)
+            reconcile_item(record,key,action,settle_move(record,key,action,legacy),undo)
+            save(path,record)
+        record['status']=mode['finished']
+    except (ValueError,OSError) as exc:
+        pending=record.get('pending')
+        if pending:
+            try:
+                settle_move(record,pending['id'],audit['actions'][pending['id']],legacy)
+            except (ValueError,OSError):
+                pass  # Preserve unresolved intent; never infer an unobserved move outcome.
+        record.update(status='blocked',error=str(exc))
         raise
     finally:
-        receipt["observed"] = {k: observe(actions[k], legacy) for k in ids}
-        put(journal, receipt)
-        print(journal)
-        print(f"Status: {receipt['status']}", file=sys.stderr)
-        for key in ids:
-            s = receipt["observed"][key]
-            print(f"{actions[key]['source']} | project: {s['source']} | backup: {s['backup']} | personal: {s['keep']}", file=sys.stderr)
-        if receipt["status"] == "blocked":
-            print("Review the paths and error. Retry the same plan after resolving the conflict, or undo the completed moves.", file=sys.stderr)
+        record['observed']={k:observed(audit['actions'][k],legacy) for k in ids}
+        save(path,record)
+        print(path)
+        print('Status: '+record['status'],file=sys.stderr)
+        print('\n'.join(map(format_state,record['observed'].values())),file=sys.stderr)

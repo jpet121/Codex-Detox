@@ -1,61 +1,36 @@
-# Codex Detox
+# Codex-Detox
 
-Audit Codex skills and project setup; preview approved archives and restore them from receipts.
+Point Codex at this folder and say “Detox my project at `<path>`.”
+Codex reads the [workflow](codex-detox/TASKER.md), audits five areas, and returns choices before making changes.
+Local files support offline work. Account operations require supported controls and fresh provider evidence.
 
-![Compare matching code-review bundles and retain a release-review bundle with different rules.](docs/images/codex-detox-sample.png)
+Use Python 3.11 or newer and an ordinary browser. Install Git for automatic repository ownership checks.
+The runtime uses Python's standard library. Node is needed only for JavaScript data tests.
+No server, daemon, subscription or Token Mods installation is required.
 
-Run the included scenario; compare two copies of each review skill.
-Archive the matching `code-review` copy after preview.
-Retain the project's extra `release-review` rule, then restore the archived skill from its receipt.
-Treat the image as rendered terminal output from this reproducible sample.
+Use this folder directly, or follow [safe personal-skill installation](codex-detox/references/commands.md#install-the-personal-skill).
 
-[Try the sample](#try-the-sample) · [Inspect its report](examples/sample-report.html)
-· [Inspect the restored receipt](examples/restored-receipt.json) · [Install the skill](docs/run-locally.md)
+From this folder:
 
-## Try the sample
-
-Clone this repository or extract the [source ZIP](https://github.com/jpet121/Codex-Detox/archive/refs/heads/main.zip).
-Use Python 3.11 or later; run from the repository root:
-
-```console
-python examples/try_detox.py
+```text
+python -B codex-detox/scripts/detox.py scan --project <project>
+python -B codex-detox/scripts/detox.py latest
+python -B codex-detox/scripts/detox.py list --run <run>
 ```
 
-Use `py -3` instead of `python` on Windows if needed.
-Exercise scan, selection, preview, archive, and undo against a temporary personal folder and project.
-Keep the report, backup records, and receipt with `python examples/try_detox.py --keep demo-output`.
-Supply a new folder for each retained run.
+Open the printed report path, export review data, and return it to Codex.
+Review exports never approve execution. Read every comment and approve an exact preview before applying changes.
+Private runs live under `$CODEX_HOME/detox-runs`, normally `~/.codex/detox-runs`, outside the audited project.
 
-## Use in Codex
+Read [commands and recovery](codex-detox/references/commands.md), [capability boundaries](codex-detox/references/support.md), and [provenance](PROVENANCE.md).
+Run the [disposable demonstration](codex-detox/scripts/demo.py) with Python; it uses temporary data and restores its archive.
 
-Follow the [installation and recovery guide](docs/run-locally.md) to install the inner `codex-detox` folder as a personal skill.
-Open your project; say **“Detox this project.”**
-Request **“Preview item 1.”**; review the source, retained copy, and backup before approving that exact move.
+```text
+python -B codex-detox/scripts/demo.py
+python -B -m unittest discover -s codex-detox/tests -v
+node codex-detox/tests/review.cjs
+```
 
-| Area | Inspect | Act |
-| --- | --- | --- |
-| Skills | Compare names, instructions, helpers, assets, and mode bits. | Archive eligible project copies after preview; restore from receipts. |
-| Instructions | Locate repeated standard `AGENTS.md` and `AGENTS.override.md` text by file and line. | Ask Codex to review conflicts and suggest edits. |
-| Connectors | Inspect MCP declarations and configuration errors. | Require host evidence for runtime status and use. |
-| Chats | Inspect project metadata when the host exposes it. | Review possible idle or duplicate threads. |
-| Schedules | Inspect task state and available run evidence. | Preview approved pauses; verify provider changes and later resume with provider support. |
-
-Use the Python standard library for local audits.
-Install Git to verify repository ownership before archiving skills in Git projects.
-Require separate host tools and authorization for account actions.
-
-## Recover interrupted cleanup
-
-Check every selected item before the first move; record intent before renaming each folder.
-Retry against observed project and backup paths.
-Stop when an operator already restored a file or an undo destination is occupied; preserve that state.
-Read the [design and recovery details](docs/design.md).
-
-## Verify and credit
-
-Read the [test evidence](evidence/verification.md) for 17 Linux regression checks and a separate Chromium round trip.
-Inspect [GitHub Actions](https://github.com/jpet121/Codex-Detox/actions) for Linux, Windows, macOS, and browser results.
-Treat schedule tests as sample-provider checks; require connected-provider evidence for live pause and resume.
-
-Credit the Claude Detox checklist for the guided setup-review idea.
-Use this Codex adaptation for skill folders, `AGENTS.md`, approved moves, receipts, and interrupted-operation recovery.
+Windows tests are executed during this rebuild; see the eventual PR evidence for the exact candidate and results.
+Linux/macOS CI configuration declares intended coverage; it does not prove those platforms passed here.
+Real account integration, browser interaction, human acceptance and unresolved permission checks require separate evidence.

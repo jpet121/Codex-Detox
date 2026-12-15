@@ -1,0 +1,63 @@
+"""Keep complete observations in bounded immutable files and a readable receipt."""
+import hashlib
+import json
+import re
+import uuid
+
+from core import LEGACY_RECEIPT_LIMIT, digest, guarded, now, object_fields, read_bytes, require_equal, save, write_exclusive, exclusive_move
+
+
+def store_observation(record, receipt, value):
+    object_fields(value)
+    history=guarded(receipt.parent/(receipt.stem+'-observations'))
+    history.mkdir(mode=0o700,exist_ok=True)
+    previous=record.get('observation_head')
+    if previous is not None:
+        require_equal(bool(re.fullmatch('[a-f0-9]{32}\\.json',previous)),True,'Invalid observation history pointer')
+    number=record.get('observation_count',0)+1
+    name=uuid.uuid4().hex+'.json'
+    event={
+        'format':'codex-detox-observation-v1',
+        'receipt':receipt.name,
+        'plan_hash':record.get('plan_hash'),
+        'sequence':number,
+        'previous':previous,
+        'recorded_at':now(),
+        'observation':value}
+    save(history/name,event,overwrite=False)
+    summary={key:value[key] for key in ['assessment','causation','attempt','operation','matched'] if key in value}
+    summary.update(event=str(history/name),recorded_at=event['recorded_at'],observation_sha256=digest(value))
+    record.update(
+        observation_storage='files-v1',
+        observation_head=name,
+        observation_count=number,
+        observations=[summary])
+
+
+def migrate_observations(record, receipt):
+    if record.get('observation_storage')=='files-v1':
+        return
+    raw=read_bytes(receipt,LEGACY_RECEIPT_LIMIT)
+    require_equal(digest(json.loads(raw)),digest(record),'Receipt changed before migration; preserve both versions')
+    previous=record.get('observations',[])
+    require_equal(type(previous),list,'Legacy observation history must be a list')
+    history=guarded(receipt.parent/(receipt.stem+'-observations'))
+    history.mkdir(mode=0o700,exist_ok=True)
+    identity=hashlib.sha256(raw).hexdigest()
+    archive=history/('legacy-'+identity[:32]+'.json')
+    if archive.exists():
+        require_equal(read_bytes(archive,LEGACY_RECEIPT_LIMIT),raw,'Occupied legacy snapshot differs; preserve it')
+    else:
+        temporary=history/('.legacy-'+uuid.uuid4().hex)
+        write_exclusive(temporary,raw,0o600)
+        exclusive_move(temporary,archive)
+    record.update(
+        observation_storage='files-v1',
+        observation_head=None,
+        observation_count=0,
+        legacy_receipt_archive=str(archive),
+        legacy_receipt_sha256=identity,
+        observations=[])
+    for value in previous:
+        store_observation(record,receipt,value)
+    save(receipt,record)
