@@ -7,6 +7,10 @@ import uuid
 from core import LEGACY_RECEIPT_LIMIT, digest, guarded, now, object_fields, read_bytes, require_equal, save, write_exclusive, exclusive_move
 
 
+def observation_record(**fields):
+    return dict(observations=[],observation_storage='files-v1',observation_head=None,observation_count=0,**fields)
+
+
 def store_observation(record, receipt, value):
     object_fields(value)
     history=guarded(receipt.parent/(receipt.stem+'-observations'))
@@ -51,13 +55,7 @@ def migrate_observations(record, receipt):
         temporary=history/('.legacy-'+uuid.uuid4().hex)
         write_exclusive(temporary,raw,0o600)
         exclusive_move(temporary,archive)
-    record.update(
-        observation_storage='files-v1',
-        observation_head=None,
-        observation_count=0,
-        legacy_receipt_archive=str(archive),
-        legacy_receipt_sha256=identity,
-        observations=[])
+    record.update(observation_record(legacy_receipt_archive=str(archive),legacy_receipt_sha256=identity))
     for value in previous:
         store_observation(record,receipt,value)
     save(receipt,record)

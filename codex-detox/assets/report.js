@@ -4,20 +4,26 @@ function buildReviewPayload(run, revision, findings, choices) {
   const comments=findings.filter(f=>choices.get(f.id).comment.trim()).map(f=>({id:f.id,text:choices.get(f.id).comment}));
   return {format:'codex-detox-review-v2',run,findings_revision:revision,purpose:'review-selection',approval:null,items,comments};
 }
+function hasFields(value,keys) {
+  return value && Object.keys(value).sort().join('|')===keys;
+}
 function parseReviewPayload(data,run,revision,findings) {
-  const keys=['approval','comments','findings_revision','format','items','purpose','run'];
-  if(!data||typeof data!=='object'||Array.isArray(data)||Object.keys(data).sort().join('|')!==keys.join('|'))throw Error('Invalid fields');
-  if(data.format!=='codex-detox-review-v2'||data.run!==run||data.findings_revision!==revision||data.purpose!=='review-selection'||data.approval!==null||!Array.isArray(data.items)||!Array.isArray(data.comments))throw Error('Wrong run/revision or approval');
+  if(typeof data!=='object'||Array.isArray(data)||!hasFields(data,'approval|comments|findings_revision|format|items|purpose|run'))throw Error('Invalid fields');
+  if(!Array.isArray(data.items)||!Array.isArray(data.comments))throw Error('Wrong run/revision or approval');
+  const expected={format:'codex-detox-review-v2',run,findings_revision:revision,purpose:'review-selection',approval:null};
+  for(const [key,value] of Object.entries(expected)){
+    if(data[key]!==value)throw Error('Wrong run/revision or approval');
+  }
   const byId=new Map(findings.map(f=>[f.id,f])), staged=new Map(findings.map(f=>[f.id,{selected:false,action:f.actions[0],comment:''}]));
   const selected=new Set(),noted=new Set();
-  for(const item of data.items){
-    if(!item||Object.keys(item).sort().join('|')!=='action|id'||!byId.has(item.id)||selected.has(item.id)||!byId.get(item.id).actions.includes(item.action))throw Error('Invalid selected action');
+  Array.from(data.items).forEach(item=>{
+    if(!hasFields(item,'action|id')||!byId.has(item.id)||selected.has(item.id)||!byId.get(item.id).actions.includes(item.action))throw Error('Invalid selected action');
     selected.add(item.id);Object.assign(staged.get(item.id),{selected:true,action:item.action});
-  }
-  for(const note of data.comments){
-    if(!note||Object.keys(note).sort().join('|')!=='id|text'||!byId.has(note.id)||noted.has(note.id)||typeof note.text!=='string'||!note.text.trim()||note.text.length>2000)throw Error('Invalid comment');
+  });
+  Array.from(data.comments).forEach(note=>{
+    if(!hasFields(note,'id|text')||!byId.has(note.id)||noted.has(note.id)||typeof note.text!=='string'||!note.text.trim()||note.text.length>2000)throw Error('Invalid comment');
     noted.add(note.id);staged.get(note.id).comment=note.text;
-  }
+  });
   return staged;
 }
 if(typeof module!=='undefined')module.exports={buildReviewPayload,parseReviewPayload};

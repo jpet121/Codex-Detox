@@ -25,7 +25,7 @@ def observed(action, legacy=False):
 
 def validate_location(action, project, run, undo):
     require_equal(set(action),{'source','backup','keep','fingerprint'},'Invalid archive action fields')
-    source,backup,keep=[guarded(Path(action[k])) for k in ['source','backup','keep']]
+    source,backup,keep=[guarded(action[k]) for k in ['source','backup','keep']]
     require_equal((source.parent,keep.parent),(project/'.agents/skills',PERSONAL),'Archive source/retained scope invalid')
     require_equal(source==keep,False,'Archive source must differ from retained bundle')
     require_equal(source.name=='codex-detox',False,'Executing kit stays protected')
@@ -35,7 +35,7 @@ def validate_location(action, project, run, undo):
     if undo and metadata is None:
         root=ancestry(project)[0]
         if (root/'.git').exists():
-            metadata=guarded(Path(os.fsdecode(git_checked(root,'rev-parse','--absolute-git-dir').stdout.rstrip(b'\r\n'))))
+            metadata=guarded(os.fsdecode(git_checked(root,'rev-parse','--absolute-git-dir').stdout.rstrip(b'\r\n')))
     base=metadata/'codex-detox-backups' if metadata else project/'.codex-detox-backups'
     require_equal(backup,base/run/source.name,'Archive backup location no longer matches scope')
 
@@ -80,7 +80,7 @@ def reconcile_item(record, key, action, observation, undo):
 
 def archive(folder, audit, ids, token, undo=False, binding=None):
     path=folder/'receipt.json'
-    project=guarded(Path(audit['project']))
+    project=guarded(audit['project'])
     actions=audit['actions']
     reject_overlaps([actions[k] for k in ids])
     legacy=audit.get('version',1)==1
