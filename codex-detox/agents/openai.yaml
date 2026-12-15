@@ -1,14 +1,5 @@
 interface:
-  display_name: Codex Detox
-  short_description: Review project setup and safely archive duplicate skills
-  default_prompt: Use $codex-detox to audit this project and show me the changes I
-    can review.
-  icon_small: assets/icon.svg
-  icon_large: assets/icon.svg
+  display_name: "Codex Detox"
+  short_description: "Review Codex setup with local evidence and recoverable choices"
 policy:
-  products:
-  - chatgpt
-  - codex
-  - api
-  - atlas
-  allow_implicit_invocation: true
+  allow_implicit_invocation: false
