@@ -126,28 +126,8 @@ def git_check(folder):
         return "Git ownership could not be verified.", None
 
 
-def inventory(project, run):
-    rows, groups, actions = [], defaultdict(list), {}
-    def row(area, title, detail, key=""):
-        rows.append((area, title, detail, key))
-    chain = parents(project)
-    roots = [PERSONAL] + [p / ".agents/skills" for p in chain]
-    for root in dict.fromkeys(roots):
-        try:
-            checked(root)
-            if not root.is_dir():
-                continue
-            for folder in sorted(root.iterdir()):
-                try:
-                    checked(folder)
-                    if not folder.is_dir() or not (folder / "SKILL.md").exists():
-                        continue
-                    name, body, fingerprint, manifest = inspect_skill(folder)
-                    groups[name].append((folder, body, fingerprint, manifest))
-                except (ValueError, OSError) as exc:
-                    row("Skills", "Manual review", str(exc))
-        except (ValueError, OSError) as exc:
-            row("Skills", "Incomplete inventory", str(exc))
+def _skill_rows(project, run, groups, row):
+    actions = {}
     for name, copies in sorted(groups.items()):
         for folder, body, fingerprint, local_manifest in copies:
             others = [c for c in copies if c[0] != folder]
@@ -177,6 +157,10 @@ def inventory(project, run):
                     actions[key] = dict(source=str(folder), backup=str(backup), keep=str(kept[0]), fingerprint=fingerprint)
                     detail += f"\nArchive project copy to {backup}\nKeep personal copy at {kept[0]}"
             row("Skills", name, detail, key)
+    return actions
+
+
+def _configuration_rows(chain, row):
     rule_lines = defaultdict(list)
     for directory in dict.fromkeys([CONFIG] + chain):
         for filename in ("AGENTS.override.md", "AGENTS.md"):
@@ -197,6 +181,7 @@ def inventory(project, run):
     for locations in rule_lines.values():
         if len(locations) > 1:
             row("Instructions", "Repeated instruction text", "\n".join(locations))
+
     for conf in [CONFIG / "config.toml"] + [d / ".codex/config.toml" for d in chain]:
         try:
             checked(conf)
@@ -210,8 +195,35 @@ def inventory(project, run):
                         continue
                     state = "Disabled in configuration" if settings.get("enabled") is False else "Declared"
                     row("Connectors", server, f"{state} in {conf}. Runtime status and use unknown.")
-        except (ValueError, OSError) as exc:
+        except (ValueError, OSError):
             row("Connectors", "Configuration requires review", f"{conf}. Check TOML syntax and the mcp_servers table.")
+
+
+def inventory(project, run):
+    rows = []
+    def row(area, title, detail, key=""):
+        rows.append((area, title, detail, key))
+    chain = parents(project)
+    roots = [PERSONAL] + [p / ".agents/skills" for p in chain]
+    groups = defaultdict(list)
+    for root in dict.fromkeys(roots):
+        try:
+            checked(root)
+            if not root.is_dir():
+                continue
+            for folder in sorted(root.iterdir()):
+                try:
+                    checked(folder)
+                    if not folder.is_dir() or not (folder / "SKILL.md").exists():
+                        continue
+                    name, body, fingerprint, manifest = inspect_skill(folder)
+                    groups[name].append((folder, body, fingerprint, manifest))
+                except (ValueError, OSError) as exc:
+                    row("Skills", "Manual review", str(exc))
+        except (ValueError, OSError) as exc:
+            row("Skills", "Incomplete inventory", str(exc))
+    actions = _skill_rows(project, run, groups, row)
+    _configuration_rows(chain, row)
     for category, message in [
         ("Chats", "Local scan does not inspect conversations."),
         ("Schedules", "Account schedule inventory requires a session listing tool."),

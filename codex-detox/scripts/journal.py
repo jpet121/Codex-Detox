@@ -89,19 +89,9 @@ def verify_paths(action, project, run, legacy, applying):
         raise ValueError("Project repository changed. Run a fresh audit.")
 
 
-def execute(project, run, audit, ids, token, journal, receipt, reverse):
+def _validator(project, run, audit, receipt, reverse):
     legacy = audit.get("version", 1) == 1
-    if legacy and not reverse:
-        raise ValueError("Use a fresh scan for apply. Existing receipts still support undo.")
-    if receipt and (receipt["ids"] != ids or receipt["confirmation"] != token):
-        raise ValueError("Selection differs from this run's existing receipt")
-    if receipt and not reverse and (receipt.get("direction") == "undo" or receipt["status"] in ("restoring", "restored")):
-        raise ValueError("Undo has started. Run a new scan for further cleanup.")
-    if not receipt:
-        receipt = dict(ids=ids, confirmation=token, plan=[audit["actions"][k] for k in ids],
-                       completed=[], restored=[])
     actions = audit["actions"]
-    direction = "undo" if reverse else "apply"
     def validate(key):
         action = actions[key]
         verify_paths(action, project, run, legacy, not reverse)
@@ -131,30 +121,52 @@ def execute(project, run, audit, ids, token, journal, receipt, reverse):
         if not expected(state, was_moved) or (not reverse and state["keep"] != "match"):
             raise ValueError(f"Observed path state differs at {action['source']}: {state}")
         return was_moved if reverse else not was_moved
+    return validate
+
+
+def _move_items(ordered, actions, receipt, validate, journal, reverse):
+    direction = receipt["direction"]
+    # Preflight every item before moving the first one.
+    for key in ordered:
+        validate(key)
+    put(journal, receipt)
+    for key in ordered:
+        if not validate(key):
+            continue
+        action = actions[key]
+        source, backup = (Path(action[k]) for k in ("source", "backup"))
+        src, dst = (backup, source) if reverse else (source, backup)
+        checked(dst.parent).mkdir(mode=0o700, parents=True, exist_ok=True)
+        receipt["pending"] = {"id": key, "direction": direction}
+        put(journal, receipt)
+        safe_rename(src, dst)
+        validate(key)
+        put(journal, receipt)
+    for key in ordered:
+        if validate(key):
+            raise ValueError("Requested state was not reached")
+
+
+def execute(project, run, audit, ids, token, journal, receipt, reverse):
+    legacy = audit.get("version", 1) == 1
+    if legacy and not reverse:
+        raise ValueError("Use a fresh scan for apply. Existing receipts still support undo.")
+    if receipt and (receipt["ids"] != ids or receipt["confirmation"] != token):
+        raise ValueError("Selection differs from this run's existing receipt")
+    if receipt and not reverse and (receipt.get("direction") == "undo" or receipt["status"] in ("restoring", "restored")):
+        raise ValueError("Undo has started. Run a new scan for further cleanup.")
+    if not receipt:
+        receipt = dict(ids=ids, confirmation=token, plan=[audit["actions"][k] for k in ids],
+                       completed=[], restored=[])
+    actions = audit["actions"]
+    direction = "undo" if reverse else "apply"
+    validate = _validator(project, run, audit, receipt, reverse)
     try:
         receipt["direction"] = direction
         receipt["status"] = "restoring" if reverse else "applying"
         receipt.pop("error", None)
-        # Preflight every item before moving the first one.
         ordered = list(reversed(ids)) if reverse else ids
-        for key in ordered:
-            validate(key)
-        put(journal, receipt)
-        for key in ordered:
-            if not validate(key):
-                continue
-            action = actions[key]
-            source, backup = (Path(action[k]) for k in ("source", "backup"))
-            src, dst = (backup, source) if reverse else (source, backup)
-            checked(dst.parent).mkdir(mode=0o700, parents=True, exist_ok=True)
-            receipt["pending"] = {"id": key, "direction": direction}
-            put(journal, receipt)
-            safe_rename(src, dst)
-            validate(key)
-            put(journal, receipt)
-        for key in ordered:
-            if validate(key):
-                raise ValueError("Requested state was not reached")
+        _move_items(ordered, actions, receipt, validate, journal, reverse)
         receipt["status"] = "restored" if reverse else "applied"
     except (OSError, ValueError) as exc:
         receipt.update(status="blocked", error=str(exc))

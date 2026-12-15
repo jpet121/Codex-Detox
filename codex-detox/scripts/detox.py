@@ -25,34 +25,7 @@ def report(runpath, rows):
     (runpath / "report.html").write_text(page, encoding="utf-8")
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["scan", "list", "select", "annotate", "preview", "apply", "undo"])
-    parser.add_argument("--project", type=Path, default=Path.cwd())
-    parser.add_argument("--run")
-    parser.add_argument("--selection", type=Path)
-    parser.add_argument("--item", action="append", type=int)
-    parser.add_argument("--confirm")
-    parser.add_argument("--notes", type=Path)
-    args = parser.parse_args()
-    if args.command == "scan":
-        project = args.project.resolve(strict=True)
-        if not project.is_dir():
-            raise ValueError("Select a project directory")
-        run = uuid.uuid4().hex
-        location = checked(STATE / run)
-        location.mkdir(mode=0o700, parents=True)
-        rows, actions = inventory(project, run)
-        put(location / "audit.json", dict(version=2, project=str(project), actions=actions))
-        put(location / "rows.json", rows)
-        report(location, rows)
-        print(location / "report.html")
-        return
-    if not re.fullmatch("[a-f0-9]{32}", args.run or ""):
-        raise ValueError("Supply the scan run ID")
-    location = checked(STATE / args.run)
-    audit = json.loads(checked(location / "audit.json").read_text(encoding="utf-8"))
-    project = Path(audit["project"])
+def _report_command(args, location, audit):
     if args.command in ("list", "select"):
         choices = list(audit["actions"])
         if args.command == "list":
@@ -83,6 +56,10 @@ def main():
         report(location, rows)
         print(location / "report.html")
         return
+
+
+def _archive_command(args, location, audit):
+    project = Path(audit["project"])
     journal = location / "receipt.json"
     if checked(project / ".codex-detox.lock").exists():
         raise ValueError("Earlier Detox operation lock exists. Check its owner before retrying.")
@@ -117,6 +94,39 @@ def main():
     with project_lock(directory):
         receipt = json.loads(checked(journal).read_text(encoding="utf-8")) if journal.exists() else None
         execute(project, args.run, audit, selected, token, journal, receipt, args.command == "undo")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=["scan", "list", "select", "annotate", "preview", "apply", "undo"])
+    parser.add_argument("--project", type=Path, default=Path.cwd())
+    parser.add_argument("--run")
+    parser.add_argument("--selection", type=Path)
+    parser.add_argument("--item", action="append", type=int)
+    parser.add_argument("--confirm")
+    parser.add_argument("--notes", type=Path)
+    args = parser.parse_args()
+    if args.command == "scan":
+        project = args.project.resolve(strict=True)
+        if not project.is_dir():
+            raise ValueError("Select a project directory")
+        run = uuid.uuid4().hex
+        location = checked(STATE / run)
+        location.mkdir(mode=0o700, parents=True)
+        rows, actions = inventory(project, run)
+        put(location / "audit.json", dict(version=2, project=str(project), actions=actions))
+        put(location / "rows.json", rows)
+        report(location, rows)
+        print(location / "report.html")
+        return
+    if not re.fullmatch("[a-f0-9]{32}", args.run or ""):
+        raise ValueError("Supply the scan run ID")
+    location = checked(STATE / args.run)
+    audit = json.loads(checked(location / "audit.json").read_text(encoding="utf-8"))
+    if args.command in ("list", "select", "annotate"):
+        _report_command(args, location, audit)
+    else:
+        _archive_command(args, location, audit)
 
 
 if __name__ == "__main__":

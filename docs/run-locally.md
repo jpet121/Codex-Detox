@@ -1,10 +1,13 @@
 # Install and run Codex Detox
 
-Use Python 3.11 or later. Install Git for repository ownership checks. The local CLI and the regression suite use the Python standard library.
+Use Python 3.11 or later and Git for repository ownership checks.
+Run local CLI and regression checks with the Python standard library.
 
 ## Install the personal skill
 
-Clone or download this repository. From its root, copy the **inner** `codex-detox` directory into your personal skill directory. The result should contain `.agents/skills/codex-detox/SKILL.md`. The following commands stop if a copy already exists. If Codex Detox is already available in your skill list, use that copy.
+Clone or download this repository; copy its **inner** `codex-detox` folder into your personal skill directory.
+Confirm `.agents/skills/codex-detox/SKILL.md` exists afterward.
+Use the installed copy if Codex already exposes it; preserve existing installations.
 
 **Windows PowerShell**
 
@@ -23,26 +26,34 @@ dest="$HOME/.agents/skills/codex-detox"
 mkdir -p "$HOME/.agents/skills" && mkdir "$dest" && cp -R codex-detox/. "$dest/"
 ```
 
-Codex supports personal and project skill directories. [Codex skill discovery](https://developers.openai.com/codex/skills/)
+Consult [Codex skill discovery](https://developers.openai.com/codex/skills/) for supported personal and project directories.
 
-## Review a project
+## Review and restore
 
-1. Open the project in Codex. Say **“Detox this project.”**
-2. Read the findings in chat or open the HTML report. A missing account listing means the status is unknown.
-3. Say **“Preview item 1.”** Check the project path, personal copy, and backup path. Review any code that depends on the project's original path.
-4. Approve the exact preview if you want the move. Read the receipt and observed paths.
-5. To restore the project copy, say **“Undo this Detox run”** and identify the receipt if you have more than one.
+1. Open the project in Codex; say **“Detox this project.”**
+2. Read findings in chat or the HTML report; treat missing account listings as unknown status.
+3. Say **“Preview item 1.”**; inspect the project source, retained copy, and backup path.
+   Review dependencies on the original project path.
+4. Approve that exact preview to move the skill; inspect the receipt and observed paths.
+5. Request **“Undo this Detox run”** to restore it; identify the receipt when several exist.
 
 ## Run the scanner directly
 
-From this repository, substitute the path to the project you want to review.
+Substitute your project path and run from this repository:
 
 ```console
 python codex-detox/scripts/detox.py scan --project "/path/to/project"
 ```
 
-The command prints the HTML report path. The parent directory name is the run ID. Run `python codex-detox/scripts/detox.py list --run RUN_ID` to see eligible items. Scan creates audit files under the Codex data directory. It leaves the selected project's skills in place.
+Read the printed HTML path; use its parent directory name as the run ID.
+List eligible items with `python codex-detox/scripts/detox.py list --run RUN_ID`.
+Find audit files under the Codex data directory; keep project skills in place during scans.
 
 ## Recover a blocked run
 
-Read the error and the observed source and backup states in `receipt.json`. If someone edited a file after preview, inspect the edit. Use a new scan for a different plan. If a move stopped mid-batch, you can retry the same approved selection or request undo for the completed moves. Preserve the saved run directory and the backup together until you finish. Live project reports can contain local paths and skill text. The public examples use fictional data.
+Inspect `receipt.json`, the error, and observed source/backup states.
+Review edits made after preview; create a fresh scan for a different plan.
+Retry an interrupted batch with the same approved selection or request undo for completed moves.
+Preserve the run directory and backup together until recovery finishes.
+Keep live reports private; expect local paths and skill text.
+Treat public examples as fictional data.

@@ -20,6 +20,31 @@ def read_observation(path):
     return item
 
 
+def _record_transition(folder, receipt, plan, token, observed, operation):
+    with project_lock(folder / "schedule-locks"):
+        record = json.loads(checked(receipt).read_text(encoding="utf-8")) if receipt.exists() else {
+            "plan":plan, "confirmation":token, "status":"new", "observations":[]}
+        if record["plan"] != plan:
+            raise ValueError("Receipt belongs to a different task plan")
+        state = record["status"]
+        allowed, expected, status = {
+            "prepare": (("new","pause-pending"),True,"pause-pending"),
+            "verify": (("pause-pending","paused"),False,"paused"),
+            "prepare-undo": (("paused","resume-pending"),False,"resume-pending"),
+            "verify-undo": (("resume-pending","resumed"),True,"resumed"),
+        }[operation]
+        matches = state in allowed and observed["enabled"] is expected
+        record["observations"].append({"timestamp":datetime.now(timezone.utc).isoformat(),
+                                       "step":operation, "enabled":observed["enabled"], "matched":matches})
+        if matches:
+            record["status"] = status
+        put(receipt,record)
+        print(receipt)
+        if not matches:
+            raise ValueError(f"Unexpected provider state or receipt phase ({state}). Review before continuing.")
+        print(status, file=sys.stderr)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("operation", choices=("preview", "prepare", "verify", "prepare-undo", "verify-undo"))
@@ -43,28 +68,7 @@ def main():
         return
     if args.confirm != token:
         raise ValueError("Task identity or title differs from the approved preview")
-    with project_lock(folder / "schedule-locks"):
-        record = json.loads(checked(receipt).read_text(encoding="utf-8")) if receipt.exists() else {
-            "plan":plan, "confirmation":token, "status":"new", "observations":[]}
-        if record["plan"] != plan:
-            raise ValueError("Receipt belongs to a different task plan")
-        state = record["status"]
-        allowed, expected, status = {
-            "prepare": (("new","pause-pending"),True,"pause-pending"),
-            "verify": (("pause-pending","paused"),False,"paused"),
-            "prepare-undo": (("paused","resume-pending"),False,"resume-pending"),
-            "verify-undo": (("resume-pending","resumed"),True,"resumed"),
-        }[args.operation]
-        matches = state in allowed and observed["enabled"] is expected
-        record["observations"].append({"timestamp":datetime.now(timezone.utc).isoformat(),
-                                       "step":args.operation, "enabled":observed["enabled"], "matched":matches})
-        if matches:
-            record["status"] = status
-        put(receipt,record)
-        print(receipt)
-        if not matches:
-            raise ValueError(f"Unexpected provider state or receipt phase ({state}). Review before continuing.")
-        print(status, file=sys.stderr)
+    _record_transition(folder, receipt, plan, token, observed, args.operation)
 
 
 if __name__ == "__main__":
