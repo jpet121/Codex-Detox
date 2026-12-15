@@ -8,19 +8,18 @@ ORIGINS = {'local','config','live','cache','export','user-note'}
 
 
 def render(folder, findings):
-    seen=set()
-    known={f['id'] for f in findings}
-    for item in findings:
-        claim_id(item['id'],seen,known)
+    require_equal(len({f['id'] for f in findings}),len(findings),'Unknown or repeated identifier')
     revision = digest(findings)
     save(folder/'findings.json', {'revision':revision,'items':findings})
     data = json.dumps({'run':folder.name,'revision':revision,'findings':findings},ensure_ascii=True)
     data = data.replace('<','\\u003c').replace('>','\\u003e').replace('&','\\u0026')
     template = (ASSETS/'report.html').read_text(encoding='utf-8')
-    template = template.replace('<!--STYLE-->', '<style>'+(ASSETS/'report.css').read_text(encoding='utf-8')+'</style>')
-    template = template.replace('<!--DATA-->', '<script type="application/json" id="data">'+data+'</script>')
-    template = template.replace('<!--CODE-->', '<script>'+(ASSETS/'report.js').read_text(encoding='utf-8')+'</script>')
-    template = template.replace('<!--SUMMARY-->',html.escape('\n'.join(f["title"]+'\n'+f['detail'] for f in findings)))
+    for marker, content in [
+        ('STYLE','<style>'+(ASSETS/'report.css').read_text(encoding='utf-8')+'</style>'),
+        ('DATA','<script type="application/json" id="data">'+data+'</script>'),
+        ('CODE','<script>'+(ASSETS/'report.js').read_text(encoding='utf-8')+'</script>'),
+        ('SUMMARY',html.escape('\n'.join(f['title']+'\n'+f['detail'] for f in findings)))]:
+        template = template.replace('<!--'+marker+'-->',content)
     (folder/'report.html').write_text(template,encoding='utf-8')
 
 
@@ -82,16 +81,15 @@ def ingest(run, notes):
     observations=load(notes)
     require_equal(type(observations),list,'Expected observations array')
     require_bound(len(observations),1000,'Observations exceed bound')
-    allowed = {'area','id','title','origin','source','observed_at','window','coverage','metadata'}
     fields = {'status','updated_at','project','scheduled','enabled','model','run_counts','last_use','category','loaded','tool_count','recurring_tokens','deferred_tokens','input_tokens','cached_tokens','output_tokens','permissions','estimate_method'}
     staged = []
-    schema=dict.fromkeys(allowed,str)
+    schema=dict.fromkeys(['area','id','title','origin','source','observed_at','window','coverage'],str)
     schema['metadata']=dict
     for item in observations:
         object_fields(item,schema)
         require_equal(item['area'] in AREAS,True,'Unknown area')
         require_equal(item['origin'] in ORIGINS,True,'Unknown origin')
-        for key in allowed-{'metadata'}:
+        for key in schema.keys()-{'metadata'}:
             nonempty_text(item[key],1048576)
         meta = item['metadata']
         require_equal(bool(set(meta)-fields),False,'Only redacted metadata fields are accepted; no prompts/bodies/commands')

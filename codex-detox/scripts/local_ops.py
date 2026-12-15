@@ -1,9 +1,8 @@
 """Capture, compare, publish and restore user-owned local changes exclusively."""
 import hashlib
-import json
 from pathlib import Path
 
-from core import PERSONAL, guarded, read_bytes, exclusive_move, write_exclusive, save, file_identity, object_fields, require_equal, require_items, require_bound, nonempty_text, observe_paths, expect_state, state_is, now
+from core import record_bytes, PERSONAL, guarded, read_bytes, exclusive_move, write_exclusive, save, file_identity, object_fields, require_equal, require_items, require_bound, nonempty_text, observe_paths, expect_state, state_is, now
 from inventory import bundle, ownership
 from journal import validate_location, ARCHIVE_MODES, observed as backup_state
 
@@ -28,7 +27,7 @@ def prepare_local(spec, project, folder, index):
     kind=spec['kind']
     fields={'confirmed_scope':str,'dependency_reviewed':bool,'evidence':list} if kind=='skill_backup' else {'proposed_file':str}
     object_fields(spec,'kind source reason',**fields)
-    source=guarded(Path(spec['source']))
+    source=guarded(spec['source'])
     action=dict(kind=kind,source=str(source),reason=spec['reason'],recovery=str(source.parent/f'.codex-detox-recovery-{folder.name}-{index}'))
     if kind=='skill_backup':
         require_equal(source.parent in {project/'.agents/skills',PERSONAL},True,'Backup requires standard user-owned scope')
@@ -52,9 +51,9 @@ def prepare_local(spec, project, folder, index):
             require_equal(hashlib.sha256(original).hexdigest(),before['sha256'],'Original changed during preview')
         else:
             require_equal(source.exists(),False,'Create target is occupied')
-        proposed=read_bytes(Path(spec['proposed_file']))
+        proposed=read_bytes(spec['proposed_file'])
         action.update(before=before,original_hex=original.hex() if original is not None else None,proposed_hex=proposed.hex())
-    require_bound(len(json.dumps(action,ensure_ascii=False,indent=2).encode('utf-8')),1048576,'File snapshot exceeds private plan bound; handle manually')
+    require_bound(len(record_bytes(action)),1048576,'File snapshot exceeds private plan bound; handle manually')
     return action
 
 
@@ -70,12 +69,12 @@ def file_state(action, step):
 
 
 def check_operation(action, project):
-    source=guarded(Path(action['source']))
+    source=guarded(action['source'])
     if action['kind']=='archive':
         validate_location({k:action[k] for k in ['source','backup','keep','fingerprint']},project,action['run'],False)
         expect_state(backup_state(action),dict(source='match',backup='absent',keep='match'))
         return
-    require_equal(guarded(Path(action['recovery'])).exists(),False,'Recovery destination is occupied before first execution')
+    require_equal(guarded(action['recovery']).exists(),False,'Recovery destination is occupied before first execution')
     if action['kind']=='skill_backup':
         require_equal(source.parent in {project/'.agents/skills',PERSONAL} and source.name!='codex-detox',True,'Backup scope changed')
         require_equal(ownership(source)[0],'','Skill ownership changed')

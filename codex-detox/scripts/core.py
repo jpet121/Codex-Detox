@@ -109,7 +109,7 @@ def observe_paths(expectations, reader, field=None, **options):
             if field is not None:
                 actual=actual[field]
             result[role]='match' if actual==expected else 'changed'
-        except (ValueError,OSError,UnicodeError) as exc:
+        except (ValueError,OSError) as exc:
             result[role]=f'unverified: {exc}'
     return result
 
@@ -192,8 +192,12 @@ def load_receipt(path):
     return value
 
 
+def record_bytes(value):
+    return json.dumps(value,ensure_ascii=False,indent=2).encode('utf-8')
+
+
 def save(path, value, overwrite=True):
-    payload=json.dumps(value,ensure_ascii=False,indent=2).encode('utf-8')
+    payload=record_bytes(value)
     require_bound(len(payload),RECORD_LIMIT,'Record exceeds private byte bound; retain the last usable record')
     path = guarded(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -271,16 +275,16 @@ def file_lock(directory):
 def mutation_scope(receipt, targets):
     """Read status from the referenced receipt; treat pointers only as locations."""
     keys = sorted({digest(p) if isinstance(p,tuple) else digest(os.path.normcase(os.path.abspath(p))) for p in targets})
+    directories = [CONFIG / 'detox-locks' / key for key in keys]
     with ExitStack() as stack:
-        for key in keys:
-            stack.enter_context(file_lock(CONFIG / 'detox-locks' / key))
-        for key in keys:
-            pointer = CONFIG / 'detox-locks' / key / 'active.json'
+        for directory in directories:
+            stack.enter_context(file_lock(directory))
+        for directory in directories:
+            pointer = directory / 'active.json'
             if pointer.exists():
                 require_finished(Path(load(pointer)['receipt']),receipt)
-        for key in keys:
-            pointer = CONFIG / 'detox-locks' / key / 'active.json'
-            save(pointer, {'receipt':str(receipt)})
+        for directory in directories:
+            save(directory / 'active.json', {'receipt':str(receipt)})
         yield
 
 

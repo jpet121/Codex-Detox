@@ -146,5 +146,5 @@ def main():
 if __name__=='__main__':
     try:
         main()
-    except (ValueError,OSError,KeyError,TypeError,UnicodeError) as exc:
+    except (ValueError,OSError,KeyError,TypeError) as exc:
         sys.exit(f'Detox stopped: {exc}')

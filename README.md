@@ -1,19 +1,19 @@
 # Codex-Detox
 
 Start with [the eight-step cleanup workflow](codex-detox/START_HERE.md).
-Point Codex at this folder and name your target build, such as YouTube Transcripts:
+Point Codex here and name the target build:
 
 > Read TASKER.md. Audit my project at `<full project path>` with Codex Detox. Audit and report only.
 
 ![Follow the folder workflow](images/workflow.svg)
 
-Review instructions/routing, skills, connectors, scheduled work and interface clutter before approving an exact plan.
-Use chat choices or the optional private HTML report; return all comments, including unchecked findings.
-Keep selections separate from execution approval; preserve backups and inspect receipts after interruption.
+Review all five areas through [TASKER](codex-detox/TASKER.md).
+Choose actions in chat or the optional private report; include every comment, even unchecked findings.
+Preview and approve an exact plan separately; preserve backups and inspect receipts after interruption.
 
 Use this folder directly, or follow [safe skill installation](codex-detox/references/commands.md#install-the-personal-skill).
-Use Python3.11+, an ordinary browser and Git for automatic repository ownership checks.
-Run without a server, daemon, subscription or Token Mods installation; use Python's standard library.
+Use Python3.11+, a browser and Git for automatic ownership checks.
+Use Python's standard library; require no server, daemon, subscription or Token Mods.
 Keep private runs under `$CODEX_HOME/detox-runs`, normally `~/.codex/detox-runs`, outside audited projects.
 Use local evidence offline; verify account operations through supported controls and fresh provider readback.
 
@@ -27,6 +27,7 @@ node codex-detox/tests/review.cjs
 
 ![Read the recorded regression result](images/verification.svg)
 
-Treat the second image as a recorded test excerpt, not a browser screenshot or final audit certificate.
-Use the draft PR's current evidence for source-specific results; distinguish fixtures from native-platform, browser, live-provider and intended-person validation.
+Treat the second image as a regression excerpt, not a browser screenshot or audit certificate.
+Use current draft PR evidence.
+Distinguish fixtures from native-platform, browser, live-provider and intended-person validation.
 Retain draft status while required quality/acceptance checks remain pending.

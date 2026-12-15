@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode=True
 from core import command_args, run_path, load, load_receipt, save, digest, mutation_scope, fence, now, object_fields, nonempty_text
-from observations import store_observation, migrate_observations
+from observations import observation_record, store_observation, migrate_observations
 
 
 def transition(args, folder, value, plan):
@@ -13,7 +13,7 @@ def transition(args, folder, value, plan):
     project=load(folder/'audit.json')['project']
     with mutation_scope(receipt,[project,('legacy-schedule',value['id'])]):
         fence(folder,receipt)
-        record=load_receipt(receipt) if receipt.exists() else dict(plan=plan,status='new',observations=[],observation_storage='files-v1',observation_head=None,observation_count=0,confirmation=digest(plan))
+        record=load_receipt(receipt) if receipt.exists() else observation_record(plan=plan,status='new',confirmation=digest(plan))
         if record['plan']!=plan:
             raise ValueError('Schedule differs from bound plan')
         migrate_observations(record,receipt)

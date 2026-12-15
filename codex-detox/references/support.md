@@ -25,8 +25,7 @@ Recheck tool schemas, permissions and authoritative state; never equate tool exp
 Inspect `list_threads` as a metadata-source candidate; verify sidebar/project controls before grouping.
 Analyze scoped artifact/mod metadata even without verified mutation controls.
 Inspect effective global/project memory and eligible file repairs; keep unsupported host-only memory changes pending.
-Reconcile effective skills with all observed stores; distinguish stored inventory from loading/use.
-Use redacted connector declarations and typed observations; keep unaudited auth/use/permissions/loading unknown.
+Follow [skill inventory](analysis.md#skills) and [connector evidence](analysis.md#connectors) checks; use typed, redacted observations.
 Verify target-specific disable/reconnect/permission controls; never presume a generic provider route.
 Inspect `automation_update` as a local view/update/create candidate; verify each provider separately.
 Separate enabled-only pause/resume from edits/deletion; follow [host admission](commands.md#host-admission-and-observations).

@@ -4,7 +4,8 @@ import re
 import stat
 import subprocess
 import tomllib
-from pathlib import Path
+from contextlib import contextmanager
+from itertools import product
 from urllib.parse import unquote
 
 from core import CONFIG, PERSONAL, digest, guarded, read_bytes, now, file_identity, require_bound, require_equal
@@ -43,7 +44,7 @@ def ownership(path):
         else:
             require_equal(head.returncode,1,'Git history unavailable')
         metadata = git_checked(root, 'rev-parse', '--absolute-git-dir')
-        return '', guarded(Path(os.fsdecode(metadata.stdout.rstrip(b'\r\n'))))
+        return '', guarded(os.fsdecode(metadata.stdout.rstrip(b'\r\n')))
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return 'Git ownership unavailable; automatic move refused', None
 
@@ -87,28 +88,35 @@ def finding(area, title, detail, source, **extra):
                 origin='local', observed_at=now(), coverage='scoped local paths; host loading/use unknown', **extra)
 
 
+@contextmanager
+def inventory_errors(rows, area, title, source, detail=None):
+    try:
+        yield
+    except (ValueError, OSError) as exc:
+        rows.append(finding(area, title, str(exc) if detail is None else detail, source))
+
+
 def skill_inventory(project, run):
     copies, rows, names, stored = [], [], {}, {}
     roots = [PERSONAL, *(p / '.agents/skills' for p in ancestry(project))]
     for root in dict.fromkeys(roots):
-        try:
+        folders = []
+        with inventory_errors(rows, 'Skills', 'Incomplete inventory', root):
             root = guarded(root)
-            if not root.is_dir():
+            if root.is_dir():
+                folders = sorted(root.iterdir())
+        for folder in folders:
+            present = False
+            with inventory_errors(rows, 'Skills', 'Manual review', folder):
+                folder = guarded(folder)
+                present = (folder / 'SKILL.md').exists()
+            if not present:
                 continue
-            for folder in sorted(root.iterdir()):
-                try:
-                    folder = guarded(folder)
-                    manifest = folder / 'SKILL.md'
-                    if not manifest.exists():
-                        continue
-                    entry = bundle(folder)
-                    copies.append((folder, entry))
-                    names.setdefault(entry['name'], []).append((folder, entry))
-                    stored.setdefault((folder.parent, entry['name'], entry['fingerprint']), folder)
-                except (ValueError, OSError, UnicodeError) as exc:
-                    rows.append(finding('Skills','Manual review',str(exc),folder))
-        except (ValueError, OSError) as exc:
-            rows.append(finding('Skills','Incomplete inventory',str(exc),root))
+            with inventory_errors(rows, 'Skills', 'Manual review', folder):
+                entry = bundle(folder)
+                copies.append((folder, entry))
+                names.setdefault(entry['name'], []).append((folder, entry))
+                stored.setdefault((folder.parent, entry['name'], entry['fingerprint']), folder)
     skill_rows, actions = compare_skills(project, run, copies, names, stored)
     rows.extend(skill_rows)
     return rows, actions
@@ -133,9 +141,7 @@ def compare_skills(project, run, copies, names, stored):
             detail += '\nBundle differences: ' + (
                 ', '.join(changed[:40]) if changed else f'none versus {other}'
             )
-        row = finding(
-            'Skills', entry['name'], detail, folder,
-        )
+        row = finding('Skills', entry['name'], detail, folder)
         retained = stored.get((PERSONAL, entry['name'], entry['fingerprint']))
         action = archive_candidate(project, run, folder, entry, retained, row)
         if action:
@@ -148,9 +154,7 @@ def archive_candidate(project, run, folder, entry, retained, row):
     reason, meta = ownership(folder)
     if reason:
         row['detail'] += '\n' + reason
-    if not retained:
-        return None
-    if reason:
+    if not retained or reason:
         return None
     if folder.parent != project / '.agents/skills':
         return None
@@ -158,9 +162,7 @@ def archive_candidate(project, run, folder, entry, retained, row):
         return None
     if entry['name'] == 'codex-detox':
         return None
-    base = project / '.codex-detox-backups'
-    if meta:
-        base = meta / 'codex-detox-backups'
+    base = meta / 'codex-detox-backups' if meta else project / '.codex-detox-backups'
     action = dict(
         source=str(folder),
         backup=str(base / run / folder.name),
@@ -204,26 +206,21 @@ def instruction_lines(file, text, rules):
 
 
 def instruction_inventory(project):
-    rows, rules = [], {}
-    for folder in dict.fromkeys([CONFIG, *ancestry(project)]):
-        for name in ['AGENTS.override.md','AGENTS.md']:
-            file = folder / name
-            try:
-                if not guarded(file).is_file() or not file.stat().st_size:
-                    continue
-                text = read_bytes(file).decode('utf-8-sig')
-                rows.append(
-                    finding(
-                        'Memory', 'Instruction file',
-                        'Review scope, facts, conflicts, missing rules and top-folder coverage in Codex.',
-                        file,
-                    )
-                )
-                rows.extend(instruction_lines(file, text, rules))
-                break
-            except (ValueError,OSError,UnicodeError) as exc:
-                rows.append(finding('Memory','Manual review',str(exc),file))
-                break
+    rows, rules, inspected = [], {}, set()
+    folders = dict.fromkeys([CONFIG, *ancestry(project)])
+    for folder, name in product(folders, ['AGENTS.override.md', 'AGENTS.md']):
+        if folder in inspected:
+            continue
+        file = folder / name
+        with inventory_errors(rows, 'Memory', 'Manual review', file):
+            if not guarded(file).is_file() or not file.stat().st_size:
+                continue
+            text = read_bytes(file).decode('utf-8-sig')
+            rows.append(finding(
+                'Memory', 'Instruction file',
+                'Review scope, facts, conflicts, missing rules and top-folder coverage in Codex.', file))
+            rows.extend(instruction_lines(file, text, rules))
+        inspected.add(folder)
     for locations in rules.values():
         if len(locations) > 1:
             rows.append(
@@ -237,24 +234,22 @@ def connector_inventory(project):
     rows = []
     paths = [CONFIG/'config.toml', *(p/'.codex/config.toml' for p in ancestry(project))]
     for file in dict.fromkeys(paths):
-        try:
+        servers = {}
+        with inventory_errors(rows, 'Connectors', 'Configuration requires review', file,
+                              detail='Inspect TOML/table types locally; source values omitted.'):
             file = guarded(file)
             if not file.is_file():
                 continue
-            raw = read_bytes(file)
-            configuration = tomllib.loads(raw.decode())
-            servers = configuration.get('mcp_servers', {})
-            require_equal(isinstance(servers, dict), True, 'Expected server table')
-            for name, item in servers.items():
-                state = 'Declared'
-                if not isinstance(item, dict):
-                    state = 'Invalid server settings'
-                elif item.get('enabled') is False:
-                    state = 'Disabled in configuration'
-                rows.append(
-                    finding('Connectors', str(name),
-                            state+'; live auth/use/permissions/tools/weight unknown. Commands and credentials omitted.', file)
-                )
-        except (ValueError,OSError,UnicodeError):
-            rows.append(finding('Connectors','Configuration requires review','Inspect TOML/table types locally; source values omitted.',file))
+            configuration = tomllib.loads(read_bytes(file).decode())
+            value = configuration.get('mcp_servers', {})
+            require_equal(isinstance(value, dict), True, 'Expected server table')
+            servers = value
+        for name, item in servers.items():
+            state = 'Declared'
+            if not isinstance(item, dict):
+                state = 'Invalid server settings'
+            elif item.get('enabled') is False:
+                state = 'Disabled in configuration'
+            rows.append(finding('Connectors', str(name),
+                                state+'; live auth/use/permissions/tools/weight unknown. Commands and credentials omitted.', file))
     return rows

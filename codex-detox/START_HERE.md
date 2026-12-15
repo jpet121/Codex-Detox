@@ -1,10 +1,10 @@
 # Clean up a project's Codex setup
 
-Follow these steps in Codex; let it run the technical commands.
+Let Codex run these steps and technical commands.
 
 ## 1. Choose your project
 
-Open this Detox folder in Codex, or provide its location.
+Open this folder in Codex, or provide its path.
 Give the target build's full path, such as YouTube Transcripts, and say:
 
 > Read TASKER.md. Audit my project at `<full path>` with Codex Detox. Audit and report only.
@@ -29,8 +29,8 @@ Include unchecked-item comments; resolve questions, conflicts and overlapping ch
 
 ## 5. Preview
 
-Request exact changes, affected locations, file diffs, account identities, backups, retained availability and undo options.
-Review irreversible consequences; keep unsupported actions pending.
+Review the [exact-plan checklist](TASKER.md#review-and-authorize), including locations, file diffs, account identities and backups.
+Check retained availability, undo options and irreversible consequences; keep unsupported actions pending.
 
 ## 6. Approve and apply
 
@@ -40,11 +40,11 @@ After errors or uncertainty, inspect the receipt before resuming.
 ## 7. Verify
 
 Try your normal project task; check needed instructions, skills and connections.
-Request completed/failed/blocked/skipped/unsupported results, saved reports and receipts; treat savings estimates as estimates.
+Request completed/failed/blocked/skipped/unsupported results, reports and receipts; qualify savings estimates.
 
 ## 8. Recover or close
 
 Request an undo preview when needed; approve undo separately and preserve later edits/conflicting versions.
-Start a fresh audit after undo; keep recovery/report locations and request report-only recurrence only when wanted.
+Audit afresh after undo; keep recovery/report locations. Request report-only recurrence only when wanted.
 
 Read [TASKER.md](TASKER.md) for operating rules, [commands](references/commands.md) for recovery and [boundaries](references/support.md) for capabilities.

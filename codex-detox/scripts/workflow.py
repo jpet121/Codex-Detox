@@ -6,10 +6,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.dont_write_bytecode=True
-from core import command_args, guarded, run_path, load, load_receipt, save, digest, mutation_scope, fence, object_fields, require_equal, require_items, require_bound, nonempty_text, bounded_text, action_targets, reject_overlaps, append_unique, expect_state, now
+from core import record_bytes, command_args, guarded, run_path, load, load_receipt, save, digest, mutation_scope, fence, object_fields, require_equal, require_items, require_bound, nonempty_text, bounded_text, action_targets, reject_overlaps, append_unique, expect_state, now
 from local_ops import prepare_local, check_operation, publish_file, backup_skill, undo_file, backup_state, file_state, FILE_RESTORED
 from journal import validate_location
-from observations import store_observation, migrate_observations
+from observations import observation_record, store_observation, migrate_observations
 
 
 def host_action(spec):
@@ -34,7 +34,7 @@ def preview(args, folder):
         bounded_text(note,2000)
     audit=load(folder/'audit.json')
     require_equal(audit.get('version'),3,'Fresh plans require a current audit; old receipts support recovery only')
-    project=guarded(Path(audit['project']))
+    project=guarded(audit['project'])
     actions=[]
     for index,item in enumerate(spec['actions']):
         object_fields(item)
@@ -53,7 +53,7 @@ def preview(args, folder):
             raise ValueError('Unknown action kind')
     reject_overlaps(actions)
     plan=dict(format='codex-detox-plan-v3',run=folder.name,project=str(project),findings_revision=load(folder/'findings.json')['revision'],actions=actions,comments=spec['comments'])
-    require_bound(len(json.dumps(plan,ensure_ascii=False,indent=2).encode('utf-8')),1048576,'Plan exceeds private record bound; split the reviewed work')
+    require_bound(len(record_bytes(plan)),1048576,'Plan exceeds private record bound; split the reviewed work')
     path=folder/'plan.json'
     if path.exists():
         require_equal(digest(load(path)),digest(plan),'Plan immutable; use a new audit for changed targets/effects')
@@ -140,22 +140,10 @@ def open_receipt(args, folder, plan):
         record=load_receipt(receipt)
     else:
         nonempty_text(args.approval_ref,2000)
-        record={
-            'format':plan['format'],
-            'plan_hash':digest(plan),
-            'project':plan['project'],
-            'approval_ref':args.approval_ref,
-            'status':'ready',
-            'cursor':0,
-            'steps':[{} for a in plan['actions']],
-            'observations':[],
-            'observation_storage':'files-v1',
-            'observation_head':None,
-            'observation_count':0,
-            'completed':[],
-            'pending':None,
-            'skipped':[],
-            'preflight_complete':False}
+        record=observation_record(
+            format=plan['format'],plan_hash=digest(plan),project=plan['project'],
+            approval_ref=args.approval_ref,status='ready',cursor=0,
+            steps=[{} for a in plan['actions']],completed=[],pending=None,skipped=[],preflight_complete=False)
     require_equal((record.get('format'),record.get('plan_hash')),(plan['format'],digest(plan)),'Existing receipt differs from immutable plan')
     if args.command!='undo' and (record['status']=='restored' or record.get('direction')=='undo'):
         raise ValueError('Undo started; new cleanup needs a fresh audit')
@@ -225,5 +213,5 @@ def main():
 if __name__=='__main__':
     try:
         main()
-    except (OSError,ValueError,TypeError,KeyError,UnicodeError) as exc:
+    except (OSError,ValueError,TypeError,KeyError) as exc:
         sys.exit(f'Workflow stopped: {exc}')
