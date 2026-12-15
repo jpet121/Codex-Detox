@@ -214,6 +214,28 @@ else:sys.exit(5)
         self.cli('detox','scan','--project',self.root/'absent',ok=False)
         self.assertEqual(json.loads(self.cli('detox','latest').stdout)['run'],self.run)
 
+    def test_instruction_routes_preserve_literal_evidence(self):
+        target=self.project/'route with spaces.md';target.write_text('Existing guidance.\n')
+        instruction=self.project/'AGENTS.md'
+        instruction.write_text('[Angle](<route with spaces.md>)\n[Encoded](route%20with%20spaces.md#section)\n[Missing](<missing%20route.md#part>)\n[Remote](https://example.invalid/route)\n[Section](#section)\n')
+        self.rescan()
+        rows=json.loads((self.folder/'findings.json').read_text(encoding='utf-8'))['items']
+        missing=[row for row in rows if row['title']=='Missing route target']
+        self.assertEqual(len(missing),1)
+        self.assertEqual(missing[0]['source'],f'{instruction}:3')
+        self.assertEqual(missing[0]['detail'],f'{instruction}:3 → <missing%20route.md#part>')
+
+    def test_instruction_route_whitespace_and_unmatched_delimiters(self):
+        (self.project/'existing.md').write_text('Existing guidance.\n')
+        (self.project/'route with spaces.md').write_text('Other guidance.\n')
+        instruction=self.project/'AGENTS.md'
+        instruction.write_text('[Plain]( existing.md )\n[Angle]( <route with spaces.md> )\n[Encoded]( route%20with%20spaces.md#section )\n[Remote]( https://example.invalid/route )\n[Section]( #section )\n[Missing]( <missing%20route.md#part> )\n[Unmatched]( <existing.md )\n')
+        self.rescan()
+        rows=json.loads((self.folder/'findings.json').read_text(encoding='utf-8'))['items']
+        missing=[row for row in rows if row['title']=='Missing route target']
+        self.assertEqual(len(missing),2)
+        self.assertEqual([(row['source'],row['detail']) for row in missing],[(f'{instruction}:6',f'{instruction}:6 →  <missing%20route.md#part> '),(f'{instruction}:7',f'{instruction}:7 →  <existing.md ')])
+
     def test_edit_create_roundtrip_preserves_original(self):
         edit=self.edit();create=self.edit('routing.md','create')
         self.plan(edit,create)

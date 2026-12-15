@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 from core import STATE, guarded, load, load_receipt, save, digest, run_path, now, require_equal, require_items
-from inventory import inventory
+from inventory import skill_inventory, instruction_inventory, connector_inventory, finding
 from review import render, annotate, ingest, decode_selection
 from journal import archive, observed
 
@@ -21,7 +21,14 @@ def scan(project):
     if folder.is_relative_to(project):
         raise ValueError('Private run storage must be outside the audited project; set CODEX_HOME')
     folder.mkdir(parents=True,mode=0o700)
-    rows, actions = inventory(project,run)
+    rows, actions = skill_inventory(project,run)
+    rows += instruction_inventory(project) + connector_inventory(project)
+    for area, detail in [('Interface','Chat/sidebar/artifact/mod metadata not supplied; no idle/unused inference.'),
+                         ('Skills','Standard personal/project/ancestor stores inspected; host effective/plugin/custom inventory and use remain unknown.'),
+                         ('Memory','Codex must assess meaning, conflicts, stale facts and important missing folder routes.'),
+                         ('Schedules','Provider task/history/model evidence not supplied; no failing/stale inference.'),
+                         ('Connectors','Configuration is not a live connection; loading/use/permission evidence unavailable.')]:
+        rows.append(finding(area,'Coverage',detail,project))
     save(folder/'audit.json',dict(version=3,project=str(project),actions=actions))
     save(folder/'run.json',dict(run=run,project=str(project),observed_at=now(),host=sys.platform,scope=[str(project)],next='Review findings in Codex; no changes approved'))
     save(folder/'observations.json',[])
@@ -93,7 +100,7 @@ def preview(run, selection):
     data=bind_archive(run,selection)
     audit,folder=data['audit'],data['folder']
     require_equal(audit.get('version'),3,'Old audit supports recovery only; scan again for new changes')
-    current=inventory(Path(audit['project']),run)[1]
+    current=skill_inventory(Path(audit['project']),run)[1]
     if any(current.get(key)!=audit['actions'][key] for key in data['ids']):
         raise ValueError('Sources changed; perform a fresh audit')
     print(json.dumps(dict(actions=data['plan'],all_comments=data['comments'],effect='Project-local availability removed; retained personal scope may differ. Backups support undo.'),indent=2))

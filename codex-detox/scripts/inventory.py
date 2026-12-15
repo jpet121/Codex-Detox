@@ -5,6 +5,7 @@ import stat
 import subprocess
 import tomllib
 from pathlib import Path
+from urllib.parse import unquote
 
 from core import CONFIG, PERSONAL, digest, guarded, read_bytes, now, file_identity, require_bound, require_equal
 
@@ -84,39 +85,119 @@ def finding(area, title, detail, source, **extra):
 
 
 def skill_inventory(project, run):
-    copies, rows, actions = [], [], {}
+    copies, rows, names, stored = [], [], {}, {}
     roots = [PERSONAL, *(p / '.agents/skills' for p in ancestry(project))]
     for root in dict.fromkeys(roots):
         try:
-            if not guarded(root).is_dir():
+            root = guarded(root)
+            if not root.is_dir():
                 continue
             for folder in sorted(root.iterdir()):
                 try:
-                    if guarded(folder).is_dir() and (folder / 'SKILL.md').exists():
-                        copies.append((folder, bundle(folder)))
+                    folder = guarded(folder)
+                    manifest = folder / 'SKILL.md'
+                    if not manifest.exists():
+                        continue
+                    entry = bundle(folder)
+                    copies.append((folder, entry))
+                    names.setdefault(entry['name'], []).append((folder, entry))
+                    stored.setdefault((folder.parent, entry['name'], entry['fingerprint']), folder)
                 except (ValueError, OSError, UnicodeError) as exc:
                     rows.append(finding('Skills','Manual review',str(exc),folder))
         except (ValueError, OSError) as exc:
             rows.append(finding('Skills','Incomplete inventory',str(exc),root))
+    skill_rows, actions = compare_skills(project, run, copies, names, stored)
+    rows.extend(skill_rows)
+    return rows, actions
+
+
+def compare_skills(project, run, copies, names, stored):
+    rows, actions = [], {}
     for folder, entry in copies:
-        detail = f'Stored skill: {folder}\nLoaded state, use history, category and context impact: unknown.'
-        others = [(p,b) for p,b in copies if p != folder and b['name'] == entry['name']]
-        for other, value in others:
-            changed = sorted(k for k in entry['manifest'].keys() | value['manifest'].keys() if entry['manifest'].get(k) != value['manifest'].get(k))
-            detail += '\nBundle differences: ' + (', '.join(changed[:40]) if changed else f'none versus {other}')
-        row = finding('Skills',entry['name'],detail,folder)
-        retained = next((p for p,b in others if p.parent == PERSONAL and b['fingerprint'] == entry['fingerprint']), None)
-        reason, meta = ownership(folder)
-        if reason:
-            row['detail'] += '\n' + reason
-        if retained and not reason and folder.parent == project / '.agents/skills' and folder.parent != PERSONAL and entry['name'] != 'codex-detox':
-            base = meta / 'codex-detox-backups' if meta else project / '.codex-detox-backups'
-            action = dict(source=str(folder), backup=str(base/run/folder.name), keep=str(retained), fingerprint=entry['fingerprint'])
-            key = digest(action)
-            actions[key] = action
-            row.update(id=key, actions=['Archive project copy','Keep'], detail=detail+f'\nRetain {retained}; preview path-dependent effects before archive.')
+        detail = (
+            f'Stored skill: {folder}\n'
+            'Loaded state, use history, category and context impact: unknown.'
+        )
+        for other, value in names[entry['name']]:
+            if other == folder:
+                continue
+            original = entry['manifest']
+            comparison = value['manifest']
+            changed = sorted(
+                key for key in original.keys() | comparison.keys()
+                if original.get(key) != comparison.get(key)
+            )
+            detail += '\nBundle differences: ' + (
+                ', '.join(changed[:40]) if changed else f'none versus {other}'
+            )
+        row = finding(
+            'Skills', entry['name'], detail, folder,
+        )
+        retained = stored.get((PERSONAL, entry['name'], entry['fingerprint']))
+        action = archive_candidate(project, run, folder, entry, retained, row)
+        if action:
+            actions[row['id']] = action
         rows.append(row)
     return rows, actions
+
+
+def archive_candidate(project, run, folder, entry, retained, row):
+    reason, meta = ownership(folder)
+    if reason:
+        row['detail'] += '\n' + reason
+    if not retained:
+        return None
+    if reason:
+        return None
+    if folder.parent != project / '.agents/skills':
+        return None
+    if folder.parent == PERSONAL:
+        return None
+    if entry['name'] == 'codex-detox':
+        return None
+    base = project / '.codex-detox-backups'
+    if meta:
+        base = meta / 'codex-detox-backups'
+    action = dict(
+        source=str(folder),
+        backup=str(base / run / folder.name),
+        keep=str(retained),
+        fingerprint=entry['fingerprint'],
+    )
+    row.update(
+        id=digest(action),
+        actions=['Archive project copy', 'Keep'],
+        detail=row['detail'] + f'\nRetain {retained}; preview path-dependent effects before archive.',
+    )
+    return action
+
+
+def instruction_lines(file, text, rules):
+    rows = []
+    for number, line in enumerate(text.splitlines(), 1):
+        clean = line.strip().removeprefix('- ').strip()
+        location = f'{file}:{number}'
+        if len(clean) >= 25 and not clean.startswith(('#', '```', '|')):
+            rules.setdefault(clean, []).append(location)
+        targets = re.findall(r'\]\(([^)]+)\)', line)
+        for target in targets:
+            link = target.strip()
+            if (link[:1], link[-1:]) == ('<', '>'):
+                link = link[1:-1]
+            if re.match(r'[a-zA-Z]+:|#|/', link):
+                continue
+            destination = file.parent / unquote(link.split('#')[0])
+            if destination.exists():
+                continue
+            rows.append(
+                finding(
+                    'Memory',
+                    'Missing route target',
+                    f'{location} → {target}',
+                    location,
+                )
+            )
+    return rows
 
 
 def instruction_inventory(project):
@@ -128,21 +209,24 @@ def instruction_inventory(project):
                 if not guarded(file).is_file() or not file.stat().st_size:
                     continue
                 text = read_bytes(file).decode('utf-8-sig')
-                rows.append(finding('Memory','Instruction file','Review scope, facts, conflicts, missing rules and top-folder coverage in Codex.',file))
-                for number, line in enumerate(text.splitlines(),1):
-                    clean = line.strip().removeprefix('- ').strip()
-                    if len(clean) >= 25 and not clean.startswith(('#','```','|')):
-                        rules.setdefault(clean, []).append(f'{file}:{number}')
-                    for target in re.findall(r'\]\(([^)]+)\)',line):
-                        if not re.match(r'[a-zA-Z]+:|#|/',target) and not (file.parent/target.split('#')[0]).exists():
-                            rows.append(finding('Memory','Missing route target',f'{file}:{number} → {target}',f'{file}:{number}'))
+                rows.append(
+                    finding(
+                        'Memory', 'Instruction file',
+                        'Review scope, facts, conflicts, missing rules and top-folder coverage in Codex.',
+                        file,
+                    )
+                )
+                rows.extend(instruction_lines(file, text, rules))
                 break
             except (ValueError,OSError,UnicodeError) as exc:
                 rows.append(finding('Memory','Manual review',str(exc),file))
                 break
     for locations in rules.values():
         if len(locations) > 1:
-            rows.append(finding('Memory','Repeated instruction text','\n'.join(locations)+'\nRepetition alone proves no semantic conflict.',locations[0]))
+            rows.append(
+                finding('Memory', 'Repeated instruction text',
+                        '\n'.join(locations)+'\nRepetition alone proves no semantic conflict.', locations[0])
+            )
     return rows
 
 
@@ -151,26 +235,23 @@ def connector_inventory(project):
     paths = [CONFIG/'config.toml', *(p/'.codex/config.toml' for p in ancestry(project))]
     for file in dict.fromkeys(paths):
         try:
-            if not guarded(file).is_file():
+            file = guarded(file)
+            if not file.is_file():
                 continue
-            servers = tomllib.loads(read_bytes(file).decode()).get('mcp_servers',{})
-            if not isinstance(servers,dict):
-                raise ValueError('Expected server table')
+            raw = read_bytes(file)
+            configuration = tomllib.loads(raw.decode())
+            servers = configuration.get('mcp_servers', {})
+            require_equal(isinstance(servers, dict), True, 'Expected server table')
             for name, item in servers.items():
-                state = 'Invalid server settings' if not isinstance(item,dict) else ('Disabled in configuration' if item.get('enabled') is False else 'Declared')
-                rows.append(finding('Connectors',str(name),state+'; live auth/use/permissions/tools/weight unknown. Commands and credentials omitted.',file))
+                state = 'Declared'
+                if not isinstance(item, dict):
+                    state = 'Invalid server settings'
+                elif item.get('enabled') is False:
+                    state = 'Disabled in configuration'
+                rows.append(
+                    finding('Connectors', str(name),
+                            state+'; live auth/use/permissions/tools/weight unknown. Commands and credentials omitted.', file)
+                )
         except (ValueError,OSError,UnicodeError):
             rows.append(finding('Connectors','Configuration requires review','Inspect TOML/table types locally; source values omitted.',file))
     return rows
-
-
-def inventory(project, run):
-    rows, actions = skill_inventory(project, run)
-    rows += instruction_inventory(project) + connector_inventory(project)
-    for area, detail in [('Interface','Chat/sidebar/artifact/mod metadata not supplied; no idle/unused inference.'),
-                         ('Skills','Standard personal/project/ancestor stores inspected; host effective/plugin/custom inventory and use remain unknown.'),
-                         ('Memory','Codex must assess meaning, conflicts, stale facts and important missing folder routes.'),
-                         ('Schedules','Provider task/history/model evidence not supplied; no failing/stale inference.'),
-                         ('Connectors','Configuration is not a live connection; loading/use/permission evidence unavailable.')]:
-        rows.append(finding(area,'Coverage',detail,project))
-    return rows, actions
