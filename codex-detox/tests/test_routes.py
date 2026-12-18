@@ -42,7 +42,7 @@ class Routes(unittest.TestCase):
         rows = self.rows()
         detail = next(r['detail'] for r in rows if r['title']=='Instruction reading cost')
         self.assertIn(f'5 unique files, {size} bytes, {size-1} characters', detail)
-        self.assertIn('via .engine/TASKER.md:1', detail)
+        self.assertIn(f"via {Path('.engine') / 'TASKER.md'}:1", detail)
         self.assertIn('Review large required reads', detail)
         self.assertNotIn('historyhistory', detail)
         self.assertTrue({'Nested instruction reading cost','Nested skill'} <= {r['title'] for r in rows})
