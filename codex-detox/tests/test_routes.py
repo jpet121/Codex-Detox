@@ -194,19 +194,20 @@ class Routes(unittest.TestCase):
 
     def test_saved_evidence_not_active(self):
         self.write('runs/test/.run.json', '{}')
-        self.write('runs/test/state.json', 'private' * 1500)
+        self.write('runs/test/state.json', 'RTSTATE' * 1500)
         self.write('runs/test/inputs/.codex-plugin/plugin.json', '{}')
-        self.write('runs/test/review/SKILL.md', 'private')
+        self.write('runs/test/review/SKILL.md', 'RT_SKILL_BODY_921')
         self.write('runs/ordinary/SKILL.md', 'Active candidate')
         rows = self.rows()
         self.assertEqual(sum(r['title']=='Nested skill' for r in rows), 1)
         self.assertFalse(any(r['title']=='Plugin manifest' for r in rows))
         self.assertIn('10500 bytes',str(rows))
-        self.assertNotIn('private',str(rows))
+        self.assertNotIn('RTSTATE', str(rows))
+        self.assertNotIn('RT_SKILL_BODY_921', str(rows))
 
     def test_json_signal_without_execution_or_payload(self):
         marker = self.project/'marker'
-        code = f"open({str(marker)!r}, 'w').close()\nprint(json.dumps(dict(state='private')))"
+        code = f"open({str(marker)!r}, 'w').close()\nprint(json.dumps(dict(state='RT_CLI_PAYLOAD_921')))"
         self.write('scripts/app.py', code)
         self.write('scripts/test_demo.py', code)
         self.write('scripts/save.py', "state = dict(snapshot=[])\njson.dumps(state)")
@@ -215,5 +216,5 @@ class Routes(unittest.TestCase):
         rows = [r for r in self.rows() if r['title']=='Potential large JSON response']
         self.assertEqual(len(rows),1)
         self.assertIn('Summary flag found',rows[0]['detail'])
-        self.assertNotIn('private',str(rows))
+        self.assertNotIn('RT_CLI_PAYLOAD_921',str(rows))
         self.assertFalse(marker.exists())
