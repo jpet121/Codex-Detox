@@ -8,6 +8,7 @@ import re
 
 from core import guarded, read_bytes
 from plugin_audit import plugin_findings
+from output_audit import cli_findings, run_finding, saved_run
 
 SKIP = {'.git', '.hg', '.svn', '.venv', 'venv', '.runtime', 'node_modules',
         '__pycache__', '.cache', '.codex', '.aws', '.ssh', '.gnupg', 'vendor'}
@@ -35,27 +36,72 @@ CONDITION = re.compile(
 VERB = re.compile(r'\b(?:read|load|review|consult|open|follow|use|see|check|refer to|adhere to)\s+', re.I)
 PREFIX = re.compile(r'^(?:if|when|unless|for|before|after|on|during|once|while|only)\b', re.I)
 LIMITED = re.compile(r'\b(?:only when|only if|only for|as required|where applicable|'
-                     r'optionally|for (?:specialized|selected|software|UI|screens|deployments?))\b', re.I)
+                     r'optionally|for (?:specialized|selected|software|UI|screens|deployments?|observed defects|quality commands|maintenance))\b', re.I)
 INDIRECT = re.compile(r"\b(?:job[’']s|supplied|before|after|selected|generated|applicable|relevant|their|its)\s+$", re.I)
 
 
-def sentences(text):
-    """Split prose outside fences, retaining the first line of simple wrapped commands."""
-    fence = pending = None
-    for number, line in enumerate(text.splitlines(), 1):
-        marker = line.strip()[:3]
+# Section scope survives nested headings, but ends at the next peer heading.
+OPTIONAL = re.compile(
+    r'^(?:\d+[.)]\s*)?(?:if|when|optional|conditional|debug|troubleshoot\w*|recover\w*|save and recover|recovery|lessons?|'
+    r'maintain\w*|maintenance|install\w*|deploy\w*|archive|learn only|record and apply decisions|for (?:review|debug|maintenance))\b', re.I)
+READ_COLUMN = re.compile(r'(?:read|follow|consult|load|required reading|guide|instructions?)', re.I)
+
+
+def table_cells(line):
+    return [cell.strip().strip('*_ ') for cell in re.split(r'(?<!\\)\|', line.strip('|'))]
+
+
+def prose(text):
+    """Attach scope to ordinary lines. Only inspect routing columns of Markdown tables."""
+    fence = None
+    headings = {}
+    header = columns = None
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        marker = line[:3]
         if marker in ('~~~', '```'):
             if not fence:
                 fence = marker
             elif marker == fence:
                 fence = None
-            pending = None
+            header = columns = None
+            yield number, '', False
             continue
-        if fence or len(line) > 2048 or not line.strip():
+        if fence or len(raw) > 2048:
+            continue
+        heading = re.match(r'^(#{1,6})\s+(.+)', line)
+        if heading:
+            level = len(heading[1])
+            headings = {k:v for k,v in headings.items() if k < level}
+            headings[level] = bool(OPTIONAL.match(heading[2]))
+            line = ''
+        if '|' in line:
+            cells = table_cells(line)
+            if header and len(header) == len(cells) and all(re.fullmatch(r':?-+:?', c) for c in cells):
+                columns = [i for i,c in enumerate(header) if READ_COLUMN.fullmatch(c)]
+                continue
+            if columns is not None:
+                for i in columns:
+                    if i < len(cells) and '.md' in cells[i].lower():
+                        yield number, 'Read ' + cells[i], True
+                continue
+            header = cells
+        else:
+            header = columns = None
+        yield number, line, any(headings.values())
+
+
+def sentences(text):
+    """Split prose outside fences, retaining the first line of simple wrapped commands."""
+    pending = None
+    for number, line, scoped in prose(text):
+        if pending and (pending[0]+1 != number or pending[2] != scoped):
+            pending = None
+        if not line:
             pending = None
             continue
         if pending:
-            start, previous = pending
+            start, previous, _ = pending
             pending = None
             if not re.match(r'^\s*(?:#|[-*+] |\d+[.)] )', line):
                 line = previous + ' ' + line.strip()
@@ -63,14 +109,14 @@ def sentences(text):
         line = re.sub(r'^\s*(?:(?:[-*+]|\d+[.)])\s+)?', '', line)
         for part in re.split(r'[.!?](?:\s+|$)|;\s*', line):
             if part:
-                yield number, part.strip()
+                yield number, part.strip(), scoped
         if len(line) <= 1024 and re.search(r'(?:,|\b(?:read|load|follow|consult|review|use))$', line, re.I):
-            pending = number, line
+            pending = number, line, scoped
 
 
 def references(text):
     """Yield line, relative path and conditional flag without disclosing source prose."""
-    for number, sentence in sentences(text):
+    for number, sentence, scoped in sentences(text):
         if '.md' not in sentence.lower():
             continue
         if re.search(r"\b(?:never|avoid|do not|don't|must not|skip)\b", REF.sub(' ', sentence), re.I):
@@ -81,7 +127,8 @@ def references(text):
         else:
             clauses = [sentence]
         for clause in clauses:
-            yield from clause_refs(number, clause)
+            for origin, path, conditional in clause_refs(number, clause):
+                yield origin, path, scoped or conditional
 
 
 def clause_refs(number, clause):
@@ -117,7 +164,7 @@ def directives(text):
             yield number, value
 
 
-def discover(project, problems):
+def discover(project, problems, sources, sizes):
     queue = deque([(project, 0)])
     count = 0
     for _ in range(MAX_DIRS):
@@ -125,6 +172,9 @@ def discover(project, problems):
             return
         folder, depth = queue.popleft()
         try:
+            if saved_run(folder, project):
+                sizes.append((folder/'state.json').stat().st_size)
+                continue
             with os.scandir(guarded(folder)) as entries:
                 names = sorted(e.name for e in islice(entries, MAX_ENTRIES-count+1))
             count += len(names)
@@ -141,6 +191,12 @@ def discover(project, problems):
                 if name.lower() in SKIP or name.startswith('.codex-detox-'):
                     continue
                 path = folder/name
+                if (name.endswith('.py') and not name.startswith('test_')
+                        and (folder == project or folder.name in ('scripts', 'cli', 'bin') or name in ('cli.py', '__main__.py'))):
+                    if len(sources) < 32:
+                        sources.append(path)
+                    else:
+                        problems.add('CLI source count limit')
                 if name == 'SKILL.md' and path.parent.parent != project/'.agents/skills':
                     if guarded(path).is_file():
                         yield path
@@ -183,7 +239,8 @@ def route_inventory(project, finding):
             problems.add('missing, linked, unreadable or oversized document')
         return cache[path]
 
-    for index, root in enumerate(discover(project, problems)):
+    sources, sizes = [], []
+    for index, root in enumerate(discover(project, problems, sources, sizes)):
         if index >= 32:
             problems.add('entry point limit')
             break
@@ -274,16 +331,22 @@ def route_inventory(project, finding):
                 summary += ' Includes ' + members
             if commands:
                 summary += ' Command output excluded.'
-            branches.append((cost, summary[:650]))
+            branches.append((len(steps), cost, summary[:650]))
             included = inherited.union(project/e[2] for e in extra)
             pending.extend((child, included, cost, steps) for child in children)
         if branches:
             notes = ['Possible paths, not routine reads. Each includes the base once. '
                      'Do not sum paths. Check conditions at the cited lines. Estimates use characters / 4.']
-            notes.extend(line for _, line in sorted(branches, reverse=True)[:12])
+            # Keep direct choices visible before expensive combinations of nested paths.
+            ordered = sorted(branches, key=lambda row: (row[0] != 1, -row[1]))
+            notes.extend(line for _, _, line in ordered[:12])
             if len(branches) > 12:
-                notes.append('Showing 12 largest conditional paths.')
+                notes.append('Showing 12 largest conditional paths.' if all(x[0] == 1 for x in branches)
+                             else 'Showing 12 paths, direct choices first.')
             rows.append(finding('Memory', 'Conditional reading paths', '\n'.join(notes), root))
+    if sizes:
+        rows.append(run_finding(project, sizes, finding))
+    rows.extend(cli_findings(sources, finding, problems))
     if problems:
         rows.append(finding('Memory', 'Partial instruction coverage', ', '.join(sorted(problems)), project))
     return rows

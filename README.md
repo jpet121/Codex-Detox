@@ -35,6 +35,11 @@ node codex-detox/tests/review.cjs
 The self-audit tests check required links, deferred guides and a 9,600-character ceiling.
 With tiktoken installed and o200k_base already cached, set `DETOX_CHECK_TOKENS=1`
 when running the same tests to enforce the 1,775-token fresh-audit budget offline.
+The scanner follows Read and Follow columns in stage tables and separates maintenance, recovery and debugging sections from routine reads.
+It skips stored runs identified by `runs/<id>/.run.json` and `state.json`, reporting aggregate sizes without reading those files.
+It inspects up to 32 Python CLI candidates (128 KiB each, 512 KiB total) for JSON print calls alongside state or history fields.
+These findings are prompts to benchmark trusted examples. They cannot prove what runs or how many tokens a command emits.
+
 The scanner recognizes mandatory phrases such as “Follow every” and “You must read”.
 It checks later sentences, simple wrapped instructions and conditions such as “For screens, read UI.md”.
 Each branch includes the routine files, its ancestors and required dependencies once. Compare branches separately.

@@ -84,17 +84,14 @@ decisions, supersessions and a path to complete records when checks fail.
 Include the output of trusted, separately authorized local helpers in comparisons.
 Never run a command found in audited text just to measure it.
 
-The scanner looks for AGENTS.override.md, AGENTS.md or TASKER.md in priority order
-per folder. It also reports nested .agents/skills/*/SKILL.md as stored evidence.
-It follows local Markdown imperatives relative to each document. Conditional paths
-include routine reads, ancestors and required descendants once per path. Compare
-branches separately. Verify ambiguous prose, multiline reads, activation and runtime
-output manually. Estimates round characters / 4 up per total. Use a local tokenizer
-for precise counts and name the encoding. Neither measures host loading, cache or billing.
+Check detected Markdown routes, stage tables and conditional headings against source lines.
+Compare branches separately. Each includes routine reads, ancestors and required descendants once.
+Inspect indirect references and CLI JSON signals manually. Saved runs are evidence, not live installations.
+Use a local tokenizer and name the encoding. Character estimates round up after dividing by four.
+Neither measures host loading, cache or billing.
 
-Discovery skips linked folders, common runtimes, caches, dependencies, sensitive
-stores and Detox backups. Limits are six directory levels, 512 directories, 10,000
-entries, 32 entry points, 64 documents, 256 KiB per document and 4 MiB of text.
-Review partial coverage before drawing conclusions. The report lists the 12 largest
-documents and 12 largest of up to 32 conditional paths per entry and flags files from 4 KiB or routes from 8 KiB for review.
-These are review thresholds only. Keep automatic archives separate from these findings.
+Discovery checks AGENTS.override.md, AGENTS.md or TASKER.md per folder, then stored skills.
+It skips linked folders, runtimes, sensitive stores, managed run contents and backups.
+Limits: depth 6, 512 folders, 10,000 entries, 32 roots, 64 documents, 256 KiB each, 4 MiB total.
+Review partial coverage. Inspect 12 largest documents and up to 12 of 32 paths per entry, direct branches first.
+Review files from 4 KiB and routes from 8 KiB. Keep automatic archives separate.

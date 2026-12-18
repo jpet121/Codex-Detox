@@ -160,3 +160,60 @@ class Routes(unittest.TestCase):
         rows = {r['title']: r['detail'] for r in self.rows()}
         self.assertIn('conditional route limit', rows['Partial instruction coverage'])
         self.assertIn('Showing 12 largest', rows['Conditional reading paths'])
+
+    def test_stage_table_and_nested_record_table(self):
+        self.write('AGENTS.md', 'Read TASKER.md.')
+        self.write('TASKER.md', '| Stage | Read | Produce |\n| --- | :---: | --- |\n'
+                   '| draft | [Method](draft.md) | secret.md |\n'
+                   '| review | `review.md` | output.md |')
+        self.write('draft.md', 'Draft')
+        self.write('review.md', 'Action | Follow\n--- | ---\nClose | [Evidence](check.md)')
+        self.write('check.md', 'Check')
+        self.write('secret.md', 'Read hidden.md.')
+        rows = {r['title']: r['detail'] for r in self.rows()}
+        self.assertIn('2 unique files', rows['Instruction reading cost'])
+        detail = rows['Conditional reading paths']
+        self.assertIn('draft.md via TASKER.md:3', detail)
+        self.assertIn('review.md → check.md via review.md:3', detail)
+        self.assertNotIn('Partial instruction coverage', rows)
+        self.assertNotIn('secret', detail)
+
+    def test_section_boundaries_and_examples(self):
+        self.write('AGENTS.md', '## Debug and learn\n### Notes\nRead case.md.\n'
+                   '## Maintain the package\nConsult map.md.\n'
+                   '## Normal operation\nRead required.md.\n'
+                   '```\n## Recovery\n| Stage | Read |\n| --- | --- |\n| x | hidden.md |\n```')
+        for name in ('case', 'map', 'required'):
+            self.write(name+'.md', 'Guide')
+        rows = {r['title']: r['detail'] for r in self.rows()}
+        self.assertIn('2 unique files', rows['Instruction reading cost'])
+        self.assertIn('required.md', rows['Instruction reading cost'])
+        for name in ('case.md', 'map.md'):
+            self.assertIn(name, rows['Conditional reading paths'])
+        self.assertNotIn('Partial instruction coverage', rows)
+
+    def test_saved_evidence_not_active(self):
+        self.write('runs/test/.run.json', '{}')
+        self.write('runs/test/state.json', 'private' * 1500)
+        self.write('runs/test/inputs/.codex-plugin/plugin.json', '{}')
+        self.write('runs/test/review/SKILL.md', 'private')
+        self.write('runs/ordinary/SKILL.md', 'Active candidate')
+        rows = self.rows()
+        self.assertEqual(sum(r['title']=='Nested skill' for r in rows), 1)
+        self.assertFalse(any(r['title']=='Plugin manifest' for r in rows))
+        self.assertIn('10500 bytes',str(rows))
+        self.assertNotIn('private',str(rows))
+
+    def test_json_signal_without_execution_or_payload(self):
+        marker = self.project/'marker'
+        code = f"open({str(marker)!r}, 'w').close()\nprint(json.dumps(dict(state='private')))"
+        self.write('scripts/app.py', code)
+        self.write('scripts/test_demo.py', code)
+        self.write('scripts/save.py', "state = dict(snapshot=[])\njson.dumps(state)")
+        self.assertIn('Consider an opt-in summary',str(self.rows()))
+        self.write('scripts/app.py', code+"\nflag = '--summary'")
+        rows = [r for r in self.rows() if r['title']=='Potential large JSON response']
+        self.assertEqual(len(rows),1)
+        self.assertIn('Summary flag found',rows[0]['detail'])
+        self.assertNotIn('private',str(rows))
+        self.assertFalse(marker.exists())
