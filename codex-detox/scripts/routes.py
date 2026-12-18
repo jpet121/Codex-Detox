@@ -7,6 +7,7 @@ import os
 import re
 
 from core import guarded, read_bytes
+from plugin_audit import plugin_findings
 
 SKIP = {'.git', '.hg', '.svn', '.venv', 'venv', '.runtime', 'node_modules',
         '__pycache__', '.cache', '.codex', '.aws', '.ssh', '.gnupg', 'vendor'}
@@ -80,9 +81,11 @@ def discover(project, problems):
                 if name.lower() in SKIP or name.startswith('.codex-detox-'):
                     continue
                 path = folder/name
-                if name == 'SKILL.md' and path.parent.parent.name == 'skills' and path.parent.parent.parent.name == '.agents':
-                    if path.parent.parent.parent.parent != project and guarded(path).is_file():
+                if name == 'SKILL.md' and path.parent.parent != project/'.agents/skills':
+                    if guarded(path).is_file():
                         yield path
+                if name == 'plugin.json' and folder.name == '.codex-plugin' and guarded(path).is_file():
+                    yield path
                 if path.is_symlink():
                     continue
                 if guarded(path).is_dir():
@@ -125,7 +128,15 @@ def route_inventory(project, finding):
             problems.add('entry point limit')
             break
         if root.name == 'SKILL.md':
-            rows.append(finding('Skills', 'Nested skill', 'Stored only as evidence. Verify activation and dependencies before changes.', root))
+            item = inspect(root)
+            if item:
+                size, chars = item[:2]
+                detail = (f'{size} bytes, {chars} characters, ~{(chars+3)//4} tokens (characters / 4). '
+                          'Stored skill only. Check activation, related help and overlapping instructions. No automatic moves.')
+                rows.append(finding('Skills', 'Nested skill', detail, root))
+            continue
+        if root.name == 'plugin.json':
+            rows.extend(plugin_findings(root, project, finding, problems))
             continue
         seen, queue, entries = set(), deque([(root, 'entry')]), []
         dynamic = False

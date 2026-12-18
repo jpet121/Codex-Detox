@@ -44,3 +44,20 @@ Treat the second image as a regression excerpt, not a browser screenshot or audi
 Use current draft PR evidence.
 Distinguish fixtures from native-platform, browser, live-provider and intended-person validation.
 Retain draft status while required quality/acceptance checks remain pending.
+
+## Measure tool responses
+
+The scan identifies bundled SKILL.md files, plugin manifests and possible sources of extra context.
+It checks the first 32 Python modules by name at the root of each discovered hook or MCP plugin
+within bounded reads. It never runs the plugin. Findings about hook text, duplicate fields,
+session queries and JSON formatting require review. Alternate paths can coexist for compatibility.
+
+Compare two saved UTF-8 results for the same task with the following command.
+
+```sh
+python -B codex-detox/scripts/benchmark.py before.txt after.txt
+```
+
+Add `--exact` for local tiktoken counts with a previously cached o200k_base vocabulary.
+The default rounds characters divided by four up. Both modes return counts without sample text.
+Use ordinary files up to 4 MiB each. Verify evidence and scope separately before reporting savings.
