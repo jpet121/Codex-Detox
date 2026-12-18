@@ -114,3 +114,14 @@ Resume reads. Preserve source checks and full ledger fallback when identity is u
 Missing names in stage output columns and job placeholders are possible generated records.
 Review their cited locations. Check ambiguous project-relative references manually.
 Inspect nested stage paths for debugging or review reads needed only under specific conditions.
+
+## Diagnose repeated CLI data
+
+Check JSON stdout findings across sibling Python modules. The bounded scan follows simple
+local imports and calls. Confirm actual data flow before measuring savings. Dynamic dispatch,
+unrelated calls and runtime filtering can change which collections reach the response.
+Compare full, compact and summary modes separately. Reconstruct every requested item and
+compare gates, tests and exit codes. Never infer approval from a shorter response.
+
+Review external historical Markdown links at their source lines. Verify approved profiles
+and versions before relocating a project. The scan does not open linked external files.

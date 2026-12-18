@@ -264,6 +264,7 @@ def discover(project, problems, sources, states, jobs, skipped):
 def route_inventory(project, finding, profile_state=False):
     rows, problems, cache = [], set(), {}
     budget = 4 * 1024 * 1024
+    historical_links = set()
     generated, ambiguous, skipped = set(), set(), set()
     jobs = {}
     declared = set()
@@ -283,6 +284,18 @@ def route_inventory(project, finding, profile_state=False):
             data = read_bytes(path, min(MAX_BYTES, budget))
             budget -= len(data)
             text = data.decode('utf-8-sig')
+            # Check links on any prose line, including wrapped lists with no reading verb.
+            # Never open the destination or include external names in findings.
+            for line, content, _ in prose(text):
+                for ref in REF.finditer(content):
+                    if not ref[1]:
+                        continue
+                    target = unquote(ref[1]).replace(chr(92), '/')
+                    if '://' in target or not re.search(r'(?:^|/)(?:runs?|history|archives?|snapshots?)/', target, re.I):
+                        continue
+                    dest = Path(os.path.abspath(path.parent/target))
+                    if not dest.is_relative_to(project):
+                        historical_links.add((path, line))
             outputs = set()
             refs = list(islice(references(text, outputs), 129))
             if path.parent == project:
@@ -419,6 +432,11 @@ def route_inventory(project, finding, profile_state=False):
                 notes.append('Showing 12 largest conditional paths.' if all(x[0] == 1 for x in branches)
                              else 'Showing 12 paths, direct choices first.')
             rows.append(finding('Memory', 'Conditional reading paths', '\n'.join(notes), root))
+    if historical_links:
+        locations = ', '.join(f'{file.relative_to(project)}:{line}' for file, line in sorted(historical_links)[:12])
+        rows.append(finding('Memory', 'External historical references',
+                            f'{len(historical_links)} source lines link outside this project into run or archive paths. '
+                            f'Check availability and version binding before relocation. Targets unread. See {locations}', project))
     if indirect:
         rows.append(finding('Memory', 'Nested conditional reads',
                             'Recheck these downstream triggers before loading extra guides. '

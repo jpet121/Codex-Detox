@@ -68,19 +68,10 @@ def state_profile(project, states, finding, problems):
     return finding('Memory', 'Saved state field sizes', '\n'.join(detail), project)
 
 
-def output_signal(tree):
+def output_signal(nodes, sinks, compact):
     """Require a JSON stdout path plus a candidate bulky structure in the same module."""
-    sinks, payloads, compact, ledgers = [], [], False, set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and node.value in ('--summary', '--compact', '--brief'):
-            compact = True
-        if isinstance(node, ast.Call) and getattr(node.func, 'id', '') == 'print':
-            if any(k.arg == 'file' for k in node.keywords):
-                continue
-            for call in ast.walk(node):
-                if isinstance(call, ast.Call) and getattr(call.func, 'attr', '') == 'dumps':
-                    sinks.append(node.lineno)
-                    break
+    payloads, ledgers = [], set()
+    for node in nodes:
         ledgers.update(fields(node) & {'root_decisions', 'run_decisions'})
         if fields(node) & {'state', 'snapshot', 'history', 'change_history', 'claim_evidence',
                            'root_decisions', 'run_decisions', 'inventory', 'manifest', 'reviewers'}:
@@ -95,7 +86,94 @@ def output_signal(tree):
                 f'{hint} Preserve full evidence, changes and current checks. Nothing executed.')
 
 
+def local_calls(tree, path):
+    """Resolve simple sibling imports and calls, without following arbitrary module paths."""
+    aliases = {}
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom) and node.level <= 1 and node.module and node.module.isidentifier():
+            for name in node.names:
+                aliases[name.asname or name.name] = (node.module, name.name)
+        if isinstance(node, ast.Import):
+            for name in node.names:
+                if name.name.isidentifier():
+                    aliases[name.asname or name.name] = (name.name, None)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        base = func.value if isinstance(func, ast.Attribute) else func
+        module, symbol = aliases.get(getattr(base, 'id', None), (None, None))
+        if module and (symbol or isinstance(func, ast.Attribute)):
+            yield path.with_name(module + '.py'), symbol or func.attr
+
+
+def duplicate_collection(node):
+    """Check for a full collection beside a second filtered copy of its elements."""
+    if isinstance(node, ast.Dict):
+        values = node.values
+    elif isinstance(node, ast.Call) and getattr(node.func, 'id', '') == 'dict':
+        values = [k.value for k in node.keywords]
+    else:
+        return False
+    names = {v.id for v in values if isinstance(v, ast.Name)}
+    for value in values:
+        if isinstance(value, ast.ListComp) and len(value.generators) == 1:
+            gen = value.generators[0]
+            if (isinstance(gen.iter, ast.Name) and gen.iter.id in names
+                    and isinstance(gen.target, ast.Name) and isinstance(value.elt, ast.Name)
+                    and gen.target.id == value.elt.id):
+                return True
+    return False
+
+
+def manifest_lines(tree):
+    """Flag shared rule inputs and per-rule loops attaching a complete manifest."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Dict) and sum(name.startswith('REQ-') for name in fields(node)) > 1:
+            direct = {v.id for v in node.values if isinstance(v, ast.Name)}
+            seen = Counter(value.id for value in ast.walk(node)
+                           if isinstance(value, ast.Name) and isinstance(value.ctx, ast.Load))
+            if any(seen[name] > 1 for name in direct):
+                yield node.lineno
+        if isinstance(node, ast.For):
+            assigned = {v.id for v in ast.walk(node) if isinstance(v, ast.Name) and isinstance(v.ctx, ast.Store)}
+            for child in ast.walk(node):
+                if not isinstance(child, ast.Dict):
+                    continue
+                for key, value in zip(child.keys, child.values):
+                    if (isinstance(key, ast.Constant) and key.value in ('passages', 'callables', 'manifest', 'assertions')
+                            and isinstance(value, ast.Name) and value.id not in assigned):
+                        yield child.lineno
+
+
+def response_paths(modules, finding):
+    """Join structural signals only within the bounded, locally called module graph."""
+    for source_path, (sinks, compact, _, _, _, _) in modules.items():
+        if not sinks:
+            continue
+        seen, pending = set(), [source_path]
+        while pending:
+            path = pending.pop()
+            if path in seen:
+                continue
+            seen.add(path)
+            _, _, calls, _, duplicates, manifests = modules[path]
+            pending.extend(dest for dest, symbol in calls if dest in modules and symbol in modules[dest][3])
+            if not duplicates and not manifests:
+                continue
+            message = [f'JSON stdout in {source_path.name} line {min(sinks)}.',
+                       'Static call candidates only. Verify actual response data before estimating savings.']
+            if duplicates:
+                message.append(f'Collection and filtered copy at lines {duplicates[:6]}. Check whether IDs can replace repeated content.')
+            if manifests:
+                message.append(f'Possible repeated rule manifests at lines {manifests[:6]}. '
+                               'Share identical details while retaining every rule, source, locator and status.')
+            message.append('Compact option detected. Compare views.' if compact else 'Consider an opt-in compact view.')
+            yield finding('Memory', 'JSON response duplication risk', ' '.join(message), path)
+
+
 def cli_findings(paths, finding, problems):
+    modules = {}
     remaining = 524288
     for path in paths:
         try:
@@ -107,10 +185,21 @@ def cli_findings(paths, finding, problems):
                 continue
             remaining -= size
             text = source(path, size)
-            if 'print' not in text or 'dumps' not in text:
-                continue
-            signal = output_signal(ast.parse(text))
+            tree = ast.parse(text)
+            nodes = list(ast.walk(tree))
+            sinks = [n.lineno for n in nodes if isinstance(n, ast.Call)
+                     and getattr(n.func, 'id', '') == 'print' and not any(k.arg == 'file' for k in n.keywords)
+                     and any(isinstance(c, ast.Call) and getattr(c.func, 'attr', '') == 'dumps'
+                             for c in ast.walk(n))]
+            compact = any(isinstance(n, ast.Constant) and n.value in ('--summary', '--compact', '--brief')
+                          for n in nodes)
+            defined = {n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+            modules[path] = (sinks, compact, set(local_calls(tree, path)), defined,
+                             sorted(n.lineno for n in nodes if duplicate_collection(n)),
+                             sorted(set(manifest_lines(tree))))
+            signal = output_signal(nodes, sinks, compact)
             if signal:
                 yield finding('Memory', 'Potential large JSON response', signal, path)
         except (OSError, ValueError, SyntaxError, RecursionError, OverflowError):
             problems.add('unavailable or unsupported CLI source')
+    yield from response_paths(modules, finding)

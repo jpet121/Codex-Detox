@@ -299,3 +299,35 @@ class Routes(unittest.TestCase):
         self.write('docs/policy.md', 'Read danger.md.')
         self.assertIn('Check project-relative paths', str(self.rows()))
         self.assertNotIn('danger.md', str(self.rows()))
+
+    def test_json_collection_across_called_modules(self):
+        self.write('cli.py', 'from storage import output as get\nprint(json.dumps(get()))')
+        self.write('storage.py', 'import checks as c\ndef output():\n'
+                   '    rows = c.review()\n    return dict(all_rows=rows, pending=[r for r in rows if r])')
+        self.write('checks.py', 'def review():\n    for rule in rules:\n'
+                   '        issue(rule, {"passages": passages})')
+        self.write('unused.py', 'def report(): return dict(x=rows, y=[r for r in rows])')
+        hits = [r for r in self.rows() if r['title'] == 'JSON response duplication risk']
+        self.assertEqual({Path(r['source']).name for r in hits}, {'storage.py', 'checks.py'})
+        self.assertIn('filtered copy', str(hits))
+        self.assertIn('repeated rule manifests', str(hits))
+        self.write('cli.py', 'from storage import output\nprint(json.dumps(0))')
+        self.assertNotIn('JSON response duplication risk', str(self.rows()))
+
+    def test_compact_signal_and_per_rule_data(self):
+        self.write('cli.py', 'flag="--compact"\nprint(json.dumps({"REQ-01": {"callables": names}, "REQ-04": names}))')
+        self.assertIn('Compact option detected', str(self.rows()))
+        self.write('cli.py', 'for row in rows:\n    print(json.dumps({"passages":row}))')
+        self.assertNotIn('JSON response duplication risk', str(self.rows()))
+
+    def test_historical_links_are_counted_without_disclosing_targets(self):
+        self.write('AGENTS.md', 'Apply [profile](../secret%20workspace/runs/alpha/SECRET.md).\n'
+                   '[online](https://example.com/runs/path.md)\n'
+                   '[local](runs/local.md)\n```\n[ignored](../runs/ignored.md)\n```')
+        rows = {r['title']: r['detail'] for r in self.rows()}
+        note = rows['External historical references']
+        self.assertIn('AGENTS.md:1', note)
+        self.assertNotIn('AGENTS.md:2', note)
+        self.assertNotIn('AGENTS.md:3', note)
+        self.assertNotIn('AGENTS.md:5', note)
+        self.assertNotIn('secret', note.lower())
