@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from itertools import product
 from urllib.parse import unquote
 
+from routes import route_inventory
 from core import CONFIG, PERSONAL, digest, guarded, read_bytes, now, file_identity, require_bound, require_equal
 
 
@@ -227,6 +228,7 @@ def instruction_inventory(project):
                 finding('Memory', 'Repeated instruction text',
                         '\n'.join(locations)+'\nRepetition alone proves no semantic conflict.', locations[0])
             )
+    rows.extend(route_inventory(project, finding))
     return rows
 
 

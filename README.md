@@ -8,6 +8,10 @@ Point Codex here and name the target build:
 ![Follow the folder workflow](images/workflow.svg)
 
 Review all five areas through [TASKER](codex-detox/TASKER.md).
+The scan reports [instruction reading costs](codex-detox/references/analysis.md#measure-project-reading-costs)
+for the project and nested folders. It highlights large linked guides and decision logs,
+estimates tokens offline and leaves conditional reads and command output for review.
+
 Choose actions in chat or the optional private report; include every comment, even unchecked findings.
 Preview and approve an exact plan separately; preserve backups and inspect receipts after interruption.
 
