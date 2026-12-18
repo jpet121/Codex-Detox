@@ -250,3 +250,52 @@ class Routes(unittest.TestCase):
     def test_repeated_decision_output(self):
         self.write('scripts/app.py', "print(json.dumps(dict(root_decisions=ledger)))")
         self.assertIn('matching hashes', str(self.rows()))
+
+    def test_marked_job_evidence_and_live_siblings(self):
+        self.write('Jobs/a/WORK.md', 'private checkpoint')
+        self.write('Jobs/a/decision.md', 'private choices')
+        for folder in ('History/v1', 'Evidence/fixture', 'Review/build/context', 'Inputs/source'):
+            self.write(f'Jobs/a/{folder}/TASKER.md', 'private history')
+        self.write('AGENTS.md', 'Read Jobs/a/History/v1/TASKER.md.')
+        self.write('Jobs/a/live/TASKER.md', 'Live')
+        self.write('Jobs/b/History/TASKER.md', 'Unmarked')
+        self.write('Jobs/b/WORK.md', 'Work only')
+        rows = self.rows()
+        self.assertEqual(sum(r['title']=='Nested instruction reading cost' for r in rows), 2)
+        self.assertIn('Excluded 1 History folders and 3 input', str(rows))
+        self.assertNotIn('private', str(rows))
+        self.assertNotIn('History/v1', str(rows))
+        focused = instruction_inventory(self.project/'Jobs/a/History/v1')
+        self.assertTrue(any(r['title']=='Instruction reading cost' for r in focused))
+
+    def test_declared_outputs_are_separate_from_missing_guides(self):
+        self.write('TASKER.md', '| Stage | Read | Save under Output |\n|---|---|---|\n'
+                   '| Build | build.md | HANDOFF.md |')
+        self.write('build.md', 'Read HANDOFF.md and missing.md.')
+        rows = str(self.rows())
+        self.assertIn('Generated job references', rows)
+        self.assertIn('Partial instruction coverage', rows)
+        self.write('missing.md', 'guide')
+        self.assertNotIn('Partial instruction coverage', str(self.rows()))
+        self.write('HANDOFF.md', 'real guide')
+        self.assertNotIn('Generated job references', str(self.rows()))
+
+    def test_indirect_review_is_scoped_to_its_own_reference(self):
+        self.write('TASKER.md','Follow records.md for shared records and review.md for independent review.\n'
+                   'For design read method.md.')
+        self.write('records.md', 'Core')
+        self.write('review.md', 'Review')
+        self.write('method.md', 'Use debug.md for supported defects.')
+        self.write('debug.md', 'Help')
+        rows = {r['title']: r['detail'] for r in self.rows()}
+        self.assertIn('records.md', rows['Instruction reading cost'])
+        self.assertNotIn('review.md', rows['Instruction reading cost'])
+        self.assertIn('method.md:1', rows['Nested conditional reads'])
+        self.assertIn('method.md → debug.md', rows['Conditional reading paths'])
+
+    def test_root_relative_hint_does_not_redirect(self):
+        self.write('AGENTS.md', 'Read docs/index.md.')
+        self.write('docs/index.md', 'Read docs/policy.md.')
+        self.write('docs/policy.md', 'Read danger.md.')
+        self.assertIn('Check project-relative paths', str(self.rows()))
+        self.assertNotIn('danger.md', str(self.rows()))

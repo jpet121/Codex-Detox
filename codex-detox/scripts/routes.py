@@ -8,7 +8,7 @@ import re
 
 from core import guarded, read_bytes
 from plugin_audit import plugin_findings
-from output_audit import cli_findings, run_finding, saved_run, state_profile
+from output_audit import ordinary, cli_findings, run_finding, saved_run, state_profile
 
 SKIP = {'.git', '.hg', '.svn', '.venv', 'venv', '.runtime', 'node_modules',
         '__pycache__', '.cache', '.codex', '.aws', '.ssh', '.gnupg', 'vendor'}
@@ -37,6 +37,9 @@ VERB = re.compile(r'\b(?:read|load|review|consult|open|follow|use|see|check|refe
 PREFIX = re.compile(r'^(?:if|when|unless|for|before|after|on|during|once|while|only)\b', re.I)
 LIMITED = re.compile(r'\b(?:only when|only if|only for|as required|where applicable|'
                      r'optionally|for (?:human controls|maintained files|historical builds|specialized|selected|software|UI|screens|deployments?|observed defects|quality commands|maintenance))\b', re.I)
+PURPOSE = re.compile(
+    r'^\s+for (?:human prompts|(?:actual |supported |concrete )?defects|independent review|'
+    r'source amendments|fresh interpretation|final step \d+|maintained routes)\b', re.I)
 INDIRECT = re.compile(r"\b(?:(?:job|run)[’']s|supplied|before|after|selected|generated|applicable|relevant|their|its)\s+$", re.I)
 
 
@@ -53,11 +56,12 @@ def table_cells(line):
     return [cell.strip().strip('*_ ') for cell in re.split(r'(?<!\\)\|', line.strip('|'))]
 
 
-def prose(text):
+def prose(text, outputs=None):
     """Attach scope to ordinary lines. Only inspect routing columns of Markdown tables."""
     fence = None
     headings = {}
     header = columns = None
+    output_columns = []
     for number, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
         marker = line[:3]
@@ -81,8 +85,14 @@ def prose(text):
             cells = table_cells(line)
             if header and len(header) == len(cells) and all(re.fullmatch(r':?-+:?', c) for c in cells):
                 columns = [i for i,c in enumerate(header) if READ_COLUMN.fullmatch(c)]
+                output_columns = [i for i,c in enumerate(header)
+                                  if re.match(r'^(?:save under|outputs?|deliverables?)\b', c, re.I)]
                 continue
             if columns is not None:
+                if outputs is not None and columns:
+                    for i in output_columns:
+                        if i < len(cells) and len(outputs) < 128:
+                            outputs.update(re.findall(r'(?<![\w/.-])[\w-]+\.md\b', cells[i], re.I))
                 for i in columns:
                     if i < len(cells) and '.md' in cells[i].lower():
                         yield number, 'Read ' + cells[i], True
@@ -96,10 +106,10 @@ def prose(text):
         yield number, line, scoped or ('mixed' if mixed else False)
 
 
-def sentences(text):
+def sentences(text, outputs=None):
     """Split prose outside fences, retaining the first line of simple wrapped commands."""
     pending = None
-    for number, line, scoped in prose(text):
+    for number, line, scoped in prose(text, outputs):
         if pending and (pending[0]+1 != number or pending[2] != scoped):
             pending = None
         if not line:
@@ -119,9 +129,9 @@ def sentences(text):
             pending = number, line, scoped
 
 
-def references(text):
+def references(text, outputs=None):
     """Yield line, relative path and conditional flag without disclosing source prose."""
-    for number, sentence, scoped in sentences(text):
+    for number, sentence, scoped in sentences(text, outputs):
         if '.md' not in sentence.lower():
             continue
         if re.search(r"\b(?:never|avoid|do not|don't|must not|skip)\b", REF.sub(' ', sentence), re.I):
@@ -161,7 +171,7 @@ def clause_refs(number, clause):
             continue
         value = unquote(next(v for v in match.groups() if v)).strip()
         if value.lower().endswith('.md') and ':' not in value and not value.startswith(('/', '~', '\\')):
-            yield number, value, conditional
+            yield number, value, conditional or bool(PURPOSE.match(body[match.end():]))
 
 
 def directives(text):
@@ -170,7 +180,30 @@ def directives(text):
             yield number, value
 
 
-def discover(project, problems, sources, states):
+def job_records(folder):
+    """Only a marked job can classify its own History subtree as evidence."""
+    if folder.parent.name.casefold() != 'jobs':
+        return None
+    work, ledger = folder/'WORK.md', folder/'decision.md'
+    if ordinary(work) and ordinary(ledger):
+        return work.stat().st_size, ledger.stat().st_size
+    return None
+
+
+def evidence_path(project, path):
+    """Recognize only known evidence locations below a marked Markdown job."""
+    parts = path.relative_to(project).parts
+    for i, name in enumerate(parts):
+        scope = name.casefold()
+        snapshot = scope == 'review' and len(parts) >= i+3 and parts[i+2].casefold() == 'context'
+        if scope in ('history', 'evidence', 'inputs') or snapshot:
+            job = project.joinpath(*parts[:i])
+            if job_records(job):
+                return job.joinpath(*parts[i:i+(3 if snapshot else 1)])
+    return None
+
+
+def discover(project, problems, sources, states, jobs, skipped):
     queue = deque([(project, 0)])
     count = 0
     for _ in range(MAX_DIRS):
@@ -181,6 +214,9 @@ def discover(project, problems, sources, states):
             if saved_run(folder, project):
                 states[folder/'state.json'] = (folder/'state.json').stat().st_size
                 continue
+            records = job_records(folder)
+            if records:
+                jobs[folder] = records
             with os.scandir(guarded(folder)) as entries:
                 names = sorted(e.name for e in islice(entries, MAX_ENTRIES-count+1))
             count += len(names)
@@ -211,6 +247,10 @@ def discover(project, problems, sources, states):
                 if path.is_symlink():
                     continue
                 if guarded(path).is_dir():
+                    evidence = evidence_path(project, path)
+                    if evidence:
+                        skipped.add(evidence)
+                        continue
                     if depth < MAX_DEPTH:
                         queue.append((path, depth+1))
                     else:
@@ -224,6 +264,10 @@ def discover(project, problems, sources, states):
 def route_inventory(project, finding, profile_state=False):
     rows, problems, cache = [], set(), {}
     budget = 4 * 1024 * 1024
+    generated, ambiguous, skipped = set(), set(), set()
+    jobs = {}
+    declared = set()
+    indirect = set()
 
     def inspect(path):
         nonlocal budget
@@ -239,14 +283,18 @@ def route_inventory(project, finding, profile_state=False):
             data = read_bytes(path, min(MAX_BYTES, budget))
             budget -= len(data)
             text = data.decode('utf-8-sig')
-            cache[path] = (len(data), len(text), list(islice(references(text), 129)),
+            outputs = set()
+            refs = list(islice(references(text, outputs), 129))
+            if path.parent == project:
+                declared.update(outputs)
+            cache[path] = (len(data), len(text), refs,
                            bool(re.search(r'(?im)^\s*(?:always |must )?run\s+', text)))
         except (OSError, ValueError):
             problems.add('missing, linked, unreadable or oversized document')
         return cache[path]
 
     sources, states = [], {}
-    for index, root in enumerate(discover(project, problems, sources, states)):
+    for index, root in enumerate(discover(project, problems, sources, states, jobs, skipped)):
         if index >= 32:
             problems.add('entry point limit')
             break
@@ -284,8 +332,27 @@ def route_inventory(project, finding, profile_state=False):
                             p.lower() in SKIP or p.startswith('.codex-detox-') for p in dest.relative_to(project).parts):
                         problems.add('excluded or external target')
                         continue
-                    edge = (dest, f'{path.relative_to(project)}:{line}')
+                    origin = f'{path.relative_to(project)}:{line}'
+                    try:
+                        evidence = evidence_path(project, dest)
+                        if evidence:
+                            skipped.add(evidence)
+                            continue
+                        if not guarded(dest).exists():
+                            if (target in declared or re.search(r'<(?:job|label|run)>', target, re.I)
+                                    or (target == 'WORK.md' and guarded(project/'Jobs').is_dir())):
+                                generated.add(origin)
+                                continue
+                            # Report likely project-relative paths without silently redirecting links.
+                            if path.parent != project and '..' not in Path(target).parts and guarded(project/target).is_file():
+                                ambiguous.add(origin)
+                    except (OSError, ValueError):
+                        problems.add('inaccessible or linked path')
+                        continue
+                    edge = (dest, origin)
                     if optional:
+                        if inherited:
+                            indirect.add(origin)
                         options.append(edge)
                     else:
                         queue.append(edge)
@@ -335,6 +402,8 @@ def route_inventory(project, finding, profile_state=False):
                        f'~{(cost+3)//4} tokens including ancestors.')
             if members:
                 summary += ' Includes ' + members
+            if len(steps) > 1:
+                summary += ' Check whether this nested read is needed on the parent route.'
             if commands:
                 summary += ' Command output excluded.'
             branches.append((len(steps), cost, summary[:650]))
@@ -350,6 +419,22 @@ def route_inventory(project, finding, profile_state=False):
                 notes.append('Showing 12 largest conditional paths.' if all(x[0] == 1 for x in branches)
                              else 'Showing 12 paths, direct choices first.')
             rows.append(finding('Memory', 'Conditional reading paths', '\n'.join(notes), root))
+    if indirect:
+        rows.append(finding('Memory', 'Nested conditional reads',
+                            'Recheck these downstream triggers before loading extra guides. '
+                            'Count each shared guide once per path. See ' + ', '.join(sorted(indirect)[:12]), project))
+    if jobs or skipped:
+        histories = sum(p.name.casefold() == 'history' for p in skipped)
+        rows.append(finding('Memory', 'Markdown job records',
+                            f'{len(jobs)} jobs. WORK.md totals {sum(a for a, _ in jobs.values())} bytes. '
+                            f'Decision ledgers total {sum(b for _, b in jobs.values())} bytes. '
+                            f'Excluded {histories} History folders and {len(skipped)-histories} input, evidence or review context folders. '
+                            'Target a snapshot directly to audit it. '
+                            'Measure List summaries separately from Resume. Reuse retained decisions only on verified matches. '
+                            'Sizes alone do not establish token use.', project))
+    for title, locations in [('Generated job references', generated), ('Check project-relative paths', ambiguous)]:
+        if locations:
+            rows.append(finding('Memory', title, 'Check scope at ' + ', '.join(sorted(locations)[:12]), project))
     if states:
         rows.append(run_finding(project, states.values(), finding))
         if profile_state:

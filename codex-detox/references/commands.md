@@ -102,3 +102,15 @@ Use schedules.py only for enabled-only compatibility.
 Follow preview/prepare/verify/prepare-undo/verify-undo with exact `{id,title,enabled}` observations and token.
 Retain fresh same-provider responses separately; dispatch only from successful uninterrupted prepare, never repeated pending prepare.
 Perform account pause/resume through Codex's supported provider controls; no helper directly calls an account.
+
+## Markdown jobs
+
+Under Jobs/<label>/, ordinary single-link WORK.md and decision.md files identify a job.
+Discovery reports aggregate checkpoint and decision sizes. It excludes History/, Inputs/, Evidence/
+and Review/<stage>/context/ beneath marked jobs, including references into those locations.
+Audit an individual snapshot directly to include it. Verify List summaries separately from
+Resume reads. Preserve source checks and full ledger fallback when identity is uncertain.
+
+Missing names in stage output columns and job placeholders are possible generated records.
+Review their cited locations. Check ambiguous project-relative references manually.
+Inspect nested stage paths for debugging or review reads needed only under specific conditions.
