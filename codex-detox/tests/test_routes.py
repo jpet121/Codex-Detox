@@ -252,10 +252,10 @@ class Routes(unittest.TestCase):
         self.assertIn('matching hashes', str(self.rows()))
 
     def test_marked_job_evidence_and_live_siblings(self):
-        self.write('Jobs/a/WORK.md', 'private checkpoint')
-        self.write('Jobs/a/decision.md', 'private choices')
+        self.write('Jobs/a/WORK.md', 'HW_FIXTURE_724_checkpoint')
+        self.write('Jobs/a/decision.md', 'HW_FIXTURE_724_choices')
         for folder in ('History/v1', 'Evidence/fixture', 'Review/build/context', 'Inputs/source'):
-            self.write(f'Jobs/a/{folder}/TASKER.md', 'private history')
+            self.write(f'Jobs/a/{folder}/TASKER.md', 'HW_FIXTURE_724_history')
         self.write('AGENTS.md', 'Read Jobs/a/History/v1/TASKER.md.')
         self.write('Jobs/a/live/TASKER.md', 'Live')
         self.write('Jobs/b/History/TASKER.md', 'Unmarked')
@@ -263,7 +263,7 @@ class Routes(unittest.TestCase):
         rows = self.rows()
         self.assertEqual(sum(r['title']=='Nested instruction reading cost' for r in rows), 2)
         self.assertIn('Excluded 1 History folders and 3 input', str(rows))
-        self.assertNotIn('private', str(rows))
+        self.assertNotIn('HW_FIXTURE_724_', str(rows))
         self.assertNotIn('History/v1', str(rows))
         focused = instruction_inventory(self.project/'Jobs/a/History/v1')
         self.assertTrue(any(r['title']=='Instruction reading cost' for r in focused))
