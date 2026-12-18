@@ -31,9 +31,17 @@ CONDITION = re.compile(
 )
 
 
-def directives(text):
-    """Only follow imperative sentences. Leave uncertain branches to a human."""
-    fence = None
+# Treat uncertain branches as candidates, never as routine dependencies.
+VERB = re.compile(r'\b(?:read|load|review|consult|open|follow|use|see|check|refer to|adhere to)\s+', re.I)
+PREFIX = re.compile(r'^(?:if|when|unless|for|before|after|on|during|once|while|only)\b', re.I)
+LIMITED = re.compile(r'\b(?:only when|only if|only for|as required|where applicable|'
+                     r'optionally|for (?:specialized|selected|software|UI|screens|deployments?))\b', re.I)
+INDIRECT = re.compile(r"\b(?:job[’']s|supplied|before|after|selected|generated|applicable|relevant|their|its)\s+$", re.I)
+
+
+def sentences(text):
+    """Split prose outside fences, retaining the first line of simple wrapped commands."""
+    fence = pending = None
     for number, line in enumerate(text.splitlines(), 1):
         marker = line.strip()[:3]
         if marker in ('~~~', '```'):
@@ -41,20 +49,72 @@ def directives(text):
                 fence = marker
             elif marker == fence:
                 fence = None
+            pending = None
             continue
-        if fence or len(line) > 2048 or not READ.match(line):
+        if fence or len(line) > 2048 or not line.strip():
+            pending = None
             continue
-        body = READ.sub('', line, count=1)
-        if re.match(r'(?:applicable|relevant|this guide|its|their|the resulting|the generated)\b', body, re.I):
+        if pending:
+            start, previous = pending
+            pending = None
+            if not re.match(r'^\s*(?:#|[-*+] |\d+[.)] )', line):
+                line = previous + ' ' + line.strip()
+                number = start
+        line = re.sub(r'^\s*(?:(?:[-*+]|\d+[.)])\s+)?', '', line)
+        for part in re.split(r'[.!?](?:\s+|$)|;\s*', line):
+            if part:
+                yield number, part.strip()
+        if len(line) <= 1024 and re.search(r'(?:,|\b(?:read|load|follow|consult|review|use))$', line, re.I):
+            pending = number, line
+
+
+def references(text):
+    """Yield line, relative path and conditional flag without disclosing source prose."""
+    for number, sentence in sentences(text):
+        if '.md' not in sentence.lower():
             continue
-        sentence = re.split(r'[.!?](?:\s|$)|;', body, maxsplit=1)[0]
-        # Conditions in paths (e.g. docs/when.md) do not qualify the directive.
-        if CONDITION.search(REF.sub(' ', sentence)):
+        if re.search(r"\b(?:never|avoid|do not|don't|must not|skip)\b", REF.sub(' ', sentence), re.I):
             continue
-        for match in REF.finditer(sentence):
-            value = unquote(next(v for v in match.groups() if v)).strip()
-            if value.lower().endswith('.md') and ':' not in value and not value.startswith(('/', '~', '\\')):
-                yield number, value
+        # Keep a leading condition attached to its verb. Split independent instructions.
+        if READ.match(sentence) or re.match(r'use ', sentence, re.I):
+            clauses = re.split(r',\s+(?=(?:read|use|follow|consult|review)\s+)', sentence, flags=re.I)
+        else:
+            clauses = [sentence]
+        for clause in clauses:
+            yield from clause_refs(number, clause)
+
+
+def clause_refs(number, clause):
+    command = READ.match(clause) or re.match(r'(?:use|see)\s+', clause, re.I)
+    prefixed = PREFIX.match(clause)
+    if not command and prefixed:
+        command = VERB.search(clause)
+    if not command:
+        return
+    body = clause[command.end():]
+    # Indirect routing belongs to the intermediary guide. Avoid promoting its dependencies.
+    if re.search(r'\bthrough\s+\S+\.md\b', body, re.I):
+        return
+    if re.match(r'(?:applicable|relevant|this guide|its|their|the resulting|the generated)\b', body, re.I):
+        return
+    if re.match(r'use ', clause, re.I) and not REF.match(body):
+        return
+    plain = REF.sub(' ', clause)
+    conditional = bool(prefixed or CONDITION.search(plain) or LIMITED.search(plain)
+                       or re.match(r'see\s', clause, re.I))
+    for match in REF.finditer(body):
+        before = body[:match.start()]
+        if INDIRECT.search(before) or re.search(r'\b(?:write|record|save|create|generate|update)\b', before, re.I):
+            continue
+        value = unquote(next(v for v in match.groups() if v)).strip()
+        if value.lower().endswith('.md') and ':' not in value and not value.startswith(('/', '~', '\\')):
+            yield number, value, conditional
+
+
+def directives(text):
+    for number, value, conditional in references(text):
+        if not conditional:
+            yield number, value
 
 
 def discover(project, problems):
@@ -117,7 +177,7 @@ def route_inventory(project, finding):
             data = read_bytes(path, min(MAX_BYTES, budget))
             budget -= len(data)
             text = data.decode('utf-8-sig')
-            cache[path] = (len(data), len(text), list(islice(directives(text), 129)),
+            cache[path] = (len(data), len(text), list(islice(references(text), 129)),
                            bool(re.search(r'(?im)^\s*(?:always |must )?run\s+', text)))
         except (OSError, ValueError):
             problems.add('missing, linked, unreadable or oversized document')
@@ -138,28 +198,37 @@ def route_inventory(project, finding):
         if root.name == 'plugin.json':
             rows.extend(plugin_findings(root, project, finding, problems))
             continue
-        seen, queue, entries = set(), deque([(root, 'entry')]), []
-        dynamic = False
-        while queue:
-            path, source = queue.popleft()
-            if path in seen:
-                continue
-            seen.add(path)
-            item = inspect(path)
-            if not item:
-                continue
-            size, chars, refs, command = item
-            dynamic |= command
-            entries.append((size, chars, path.relative_to(project), source))
-            if len(refs) > 128:
-                problems.add('reference limit')
-            for line, target in refs[:128]:
-                dest = Path(os.path.abspath(path.parent/target))
-                if not dest.is_relative_to(project) or any(
-                        p.lower() in SKIP or p.startswith('.codex-detox-') for p in dest.relative_to(project).parts):
-                    problems.add('excluded or external target')
+        # Finish the routine closure first. Branches inherit ancestors but never siblings.
+        def expand(first, inherited):
+            seen, queue, entries, options = set(inherited), deque([first]), [], []
+            dynamic = False
+            while queue:
+                path, source = queue.popleft()
+                if path in seen:
                     continue
-                queue.append((dest, f'{path.relative_to(project)}:{line}'))
+                seen.add(path)
+                item = inspect(path)
+                if not item:
+                    continue
+                size, chars, refs, command = item
+                dynamic |= command
+                entries.append((size, chars, path.relative_to(project), source))
+                if len(refs) > 128:
+                    problems.add('reference limit')
+                for line, target, optional in refs[:128]:
+                    dest = Path(os.path.abspath(path.parent/target))
+                    if not dest.is_relative_to(project) or any(
+                            p.lower() in SKIP or p.startswith('.codex-detox-') for p in dest.relative_to(project).parts):
+                        problems.add('excluded or external target')
+                        continue
+                    edge = (dest, f'{path.relative_to(project)}:{line}')
+                    if optional:
+                        options.append(edge)
+                    else:
+                        queue.append(edge)
+            return entries, options, dynamic
+
+        entries, options, dynamic = expand((root, 'entry'), set())
         if not entries:
             continue
         total = sum(e[0] for e in entries)
@@ -178,6 +247,43 @@ def route_inventory(project, finding):
             detail.append('Showing 12 largest files.')
         rows.append(finding('Memory', 'Instruction reading cost' if root.parent == project else
                             'Nested instruction reading cost', '\n'.join(detail), root))
+        # Each candidate total includes its required descendants and prior route once.
+        base = frozenset(project/e[2] for e in entries)
+        pending = deque((edge, base, chars, ()) for edge in options)
+        branches, visited = [], set()
+        while pending:
+            edge, inherited, previous, chain = pending.popleft()
+            dest, source = edge
+            if dest in inherited or (dest, inherited) in visited:
+                continue
+            if len(visited) >= 32:
+                problems.add('conditional route limit')
+                break
+            visited.add((dest, inherited))
+            extra, children, commands = expand(edge, inherited)
+            if not extra:
+                continue
+            added = sum(e[1] for e in extra)
+            cost = previous + added
+            steps = chain + (str(dest.relative_to(project)),)
+            via = ' → '.join(steps)
+            members = ', '.join(f'{name} via {origin}' for _, _, name, origin in extra[1:])
+            summary = (f'{via} via {source} — {len(extra)} additional file(s), +{added} characters, '
+                       f'~{(cost+3)//4} tokens including ancestors.')
+            if members:
+                summary += ' Includes ' + members
+            if commands:
+                summary += ' Command output excluded.'
+            branches.append((cost, summary[:650]))
+            included = inherited.union(project/e[2] for e in extra)
+            pending.extend((child, included, cost, steps) for child in children)
+        if branches:
+            notes = ['Possible paths, not routine reads. Each includes the base once. '
+                     'Do not sum paths. Check conditions at the cited lines. Estimates use characters / 4.']
+            notes.extend(line for _, line in sorted(branches, reverse=True)[:12])
+            if len(branches) > 12:
+                notes.append('Showing 12 largest conditional paths.')
+            rows.append(finding('Memory', 'Conditional reading paths', '\n'.join(notes), root))
     if problems:
         rows.append(finding('Memory', 'Partial instruction coverage', ', '.join(sorted(problems)), project))
     return rows

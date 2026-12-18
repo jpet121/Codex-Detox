@@ -10,7 +10,7 @@ Point Codex here and name the target build:
 Review all five areas through [TASKER](codex-detox/TASKER.md).
 The scan reports [instruction reading costs](codex-detox/references/analysis.md#measure-project-reading-costs)
 for the project and nested folders. It highlights large linked guides and decision logs,
-estimates tokens offline and leaves conditional reads and command output for review.
+estimates tokens offline and reports conditional paths separately. Command output stays outside the estimates.
 
 Choose actions in chat or the optional private report; include every comment, even unchecked findings.
 Preview and approve an exact plan separately; preserve backups and inspect receipts after interruption.
@@ -36,7 +36,9 @@ The self-audit tests check required links, deferred guides and a 9,600-character
 With tiktoken installed and o200k_base already cached, set `DETOX_CHECK_TOKENS=1`
 when running the same tests to enforce the 1,775-token fresh-audit budget offline.
 The scanner recognizes mandatory phrases such as “Follow every” and “You must read”.
-Inspect conditional wording manually before drawing conclusions about actual use.
+It checks later sentences, simple wrapped instructions and conditions such as “For screens, read UI.md”.
+Each branch includes the routine files, its ancestors and required dependencies once. Compare branches separately.
+Check the cited lines for ambiguous conditions, indirect routes and actual use. The scanner never executes instructions.
 
 ![Read the recorded regression result](images/verification.svg)
 

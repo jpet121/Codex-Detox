@@ -114,3 +114,49 @@ class Routes(unittest.TestCase):
                      'Follow [guide](https://example.org/guide.md).'):
             with self.subTest(line=line):
                 self.assertEqual(list(directives(line)), [])
+
+    def test_conditional_cost_with_shared_and_nested_guides(self):
+        start = ('Read the current request. Follow process.md. Use brief.md to record decisions.\n'
+                 'When building an app, read guides/app.md.\n'
+                 'Consult registry.md only when selecting tools.')
+        process = 'Use screen.md and baseline.md through app.md.'
+        app = ('Use tools.md for stage selection. Read baseline.md.\n'
+               'For screens, read screen.md. Read ../brief.md.')
+        screen = 'Read baseline.md. If building an app, follow app.md.'
+        docs = {'AGENTS.md': start, 'process.md': process, 'brief.md': 'brief',
+                'guides/app.md': app, 'guides/tools.md': 'tools', 'guides/baseline.md': 'base',
+                'guides/screen.md': screen, 'registry.md': 'optional' * 40}
+        for path, text in docs.items():
+            self.write(path, text)
+        rows = {r['title']: r['detail'] for r in self.rows()}
+        self.assertIn('3 unique files', rows['Instruction reading cost'])
+        self.assertNotIn('Partial instruction coverage', rows)
+        detail = rows['Conditional reading paths']
+        total = sum(map(len, docs.values())) - len(docs['registry.md'])
+        self.assertIn(f'~{(total+3)//4} tokens including ancestors', detail)
+        self.assertIn(f"via {Path('guides/app.md')}:2", detail)
+        self.assertIn('registry.md via AGENTS.md:3', detail)
+        self.assertEqual(detail.count('tokens including ancestors'), 3)
+
+    def test_branch_privacy_boundaries_and_wrapping(self):
+        self.write('AGENTS.md', 'If blocked, read\n[repair](fix.md).\n'
+                   'Never follow no.md. Do not read no.md.\n'
+                   '~~~\nIf needed, load no.md.\n~~~\n'
+                   'For release, consult ../external.md and .ssh/secret.md.')
+        self.write('fix.md', 'private words. If blocked, read fix.md.')
+        self.write('no.md', 'Read hidden.md.')
+        self.write('.ssh/secret.md', 'Read hidden.md.')
+        rows = {r['title']: r['detail'] for r in self.rows()}
+        detail = rows['Conditional reading paths']
+        self.assertIn('fix.md via AGENTS.md:1', detail)
+        self.assertIn('excluded or external target', rows['Partial instruction coverage'])
+        for value in ('private words', 'no.md', 'secret.md', 'hidden.md', 'external.md'):
+            self.assertNotIn(value, detail)
+
+    def test_conditional_limits(self):
+        self.write('AGENTS.md', '\n'.join(f'If selected, read p{i}.md.' for i in range(34)))
+        for i in range(34):
+            self.write(f'p{i}.md', 'info')
+        rows = {r['title']: r['detail'] for r in self.rows()}
+        self.assertIn('conditional route limit', rows['Partial instruction coverage'])
+        self.assertIn('Showing 12 largest', rows['Conditional reading paths'])
