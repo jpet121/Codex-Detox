@@ -359,8 +359,9 @@ class Routes(unittest.TestCase):
         self.write('AGENTS.md', 'Read docs/FILES.md.')
         self.write('docs/FILES.md', 'Read stages/plan.md.')
         self.write('stages/plan.md', 'Plan')
-        self.assertNotIn('Partial instruction coverage', str(self.rows()))
-        self.assertIn('stages/plan.md —', str(self.rows()))
+        rows = {row['title']: row['detail'] for row in self.rows()}
+        self.assertNotIn('Partial instruction coverage', rows)
+        self.assertIn(f"{Path('stages/plan.md')} — 4 bytes", rows['Instruction reading cost'])
         self.write('docs/FILES.md', 'Read [broken](stages/plan.md).')
         self.assertIn('Partial instruction coverage', str(self.rows()))
 
