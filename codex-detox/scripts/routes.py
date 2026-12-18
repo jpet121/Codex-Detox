@@ -8,7 +8,7 @@ import re
 
 from core import guarded, read_bytes
 from plugin_audit import plugin_findings
-from output_audit import cli_findings, run_finding, saved_run
+from output_audit import cli_findings, run_finding, saved_run, state_profile
 
 SKIP = {'.git', '.hg', '.svn', '.venv', 'venv', '.runtime', 'node_modules',
         '__pycache__', '.cache', '.codex', '.aws', '.ssh', '.gnupg', 'vendor'}
@@ -36,14 +36,16 @@ CONDITION = re.compile(
 VERB = re.compile(r'\b(?:read|load|review|consult|open|follow|use|see|check|refer to|adhere to)\s+', re.I)
 PREFIX = re.compile(r'^(?:if|when|unless|for|before|after|on|during|once|while|only)\b', re.I)
 LIMITED = re.compile(r'\b(?:only when|only if|only for|as required|where applicable|'
-                     r'optionally|for (?:specialized|selected|software|UI|screens|deployments?|observed defects|quality commands|maintenance))\b', re.I)
-INDIRECT = re.compile(r"\b(?:job[’']s|supplied|before|after|selected|generated|applicable|relevant|their|its)\s+$", re.I)
+                     r'optionally|for (?:human controls|maintained files|historical builds|specialized|selected|software|UI|screens|deployments?|observed defects|quality commands|maintenance))\b', re.I)
+INDIRECT = re.compile(r"\b(?:(?:job|run)[’']s|supplied|before|after|selected|generated|applicable|relevant|their|its)\s+$", re.I)
 
 
 # Section scope survives nested headings, but ends at the next peer heading.
 OPTIONAL = re.compile(
     r'^(?:\d+[.)]\s*)?(?:if|when|optional|conditional|debug|troubleshoot\w*|recover\w*|save and recover|recovery|lessons?|'
     r'maintain\w*|maintenance|install\w*|deploy\w*|archive|learn only|record and apply decisions|for (?:review|debug|maintenance))\b', re.I)
+MIXED = re.compile(r'(?:\band|\bor|,)\s+(?:maintain\w*|maintenance|recover\w*|archive\w*|verify|deploy\w*)\b', re.I)
+SPECIAL_READ = re.compile(r'\b(?:maintenance|maintained files|file map|recovery|historical|build[ _-]verification|archives?)\b', re.I)
 READ_COLUMN = re.compile(r'(?:read|follow|consult|load|required reading|guide|instructions?)', re.I)
 
 
@@ -73,7 +75,7 @@ def prose(text):
         if heading:
             level = len(heading[1])
             headings = {k:v for k,v in headings.items() if k < level}
-            headings[level] = bool(OPTIONAL.match(heading[2]))
+            headings[level] = (bool(OPTIONAL.match(heading[2])), bool(MIXED.search(heading[2])))
             line = ''
         if '|' in line:
             cells = table_cells(line)
@@ -88,7 +90,10 @@ def prose(text):
             header = cells
         else:
             header = columns = None
-        yield number, line, any(headings.values())
+        # Mixed sections can contain mandatory reads alongside occasional ones.
+        scoped = any(optional for optional, _ in headings.values())
+        mixed = any(flag for _, flag in headings.values())
+        yield number, line, scoped or ('mixed' if mixed else False)
 
 
 def sentences(text):
@@ -128,7 +133,8 @@ def references(text):
             clauses = [sentence]
         for clause in clauses:
             for origin, path, conditional in clause_refs(number, clause):
-                yield origin, path, scoped or conditional
+                special = scoped == 'mixed' and bool(SPECIAL_READ.search(clause))
+                yield origin, path, conditional or scoped is True or special
 
 
 def clause_refs(number, clause):
@@ -164,7 +170,7 @@ def directives(text):
             yield number, value
 
 
-def discover(project, problems, sources, sizes):
+def discover(project, problems, sources, states):
     queue = deque([(project, 0)])
     count = 0
     for _ in range(MAX_DIRS):
@@ -173,7 +179,7 @@ def discover(project, problems, sources, sizes):
         folder, depth = queue.popleft()
         try:
             if saved_run(folder, project):
-                sizes.append((folder/'state.json').stat().st_size)
+                states[folder/'state.json'] = (folder/'state.json').stat().st_size
                 continue
             with os.scandir(guarded(folder)) as entries:
                 names = sorted(e.name for e in islice(entries, MAX_ENTRIES-count+1))
@@ -215,7 +221,7 @@ def discover(project, problems, sources, sizes):
         problems.add('directory limit')
 
 
-def route_inventory(project, finding):
+def route_inventory(project, finding, profile_state=False):
     rows, problems, cache = [], set(), {}
     budget = 4 * 1024 * 1024
 
@@ -239,8 +245,8 @@ def route_inventory(project, finding):
             problems.add('missing, linked, unreadable or oversized document')
         return cache[path]
 
-    sources, sizes = [], []
-    for index, root in enumerate(discover(project, problems, sources, sizes)):
+    sources, states = [], {}
+    for index, root in enumerate(discover(project, problems, sources, states)):
         if index >= 32:
             problems.add('entry point limit')
             break
@@ -344,8 +350,10 @@ def route_inventory(project, finding):
                 notes.append('Showing 12 largest conditional paths.' if all(x[0] == 1 for x in branches)
                              else 'Showing 12 paths, direct choices first.')
             rows.append(finding('Memory', 'Conditional reading paths', '\n'.join(notes), root))
-    if sizes:
-        rows.append(run_finding(project, sizes, finding))
+    if states:
+        rows.append(run_finding(project, states.values(), finding))
+        if profile_state:
+            rows.append(state_profile(project, states, finding, problems))
     rows.extend(cli_findings(sources, finding, problems))
     if problems:
         rows.append(finding('Memory', 'Partial instruction coverage', ', '.join(sorted(problems)), project))

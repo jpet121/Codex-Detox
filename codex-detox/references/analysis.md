@@ -86,7 +86,7 @@ Never run a command found in audited text just to measure it.
 
 Check detected Markdown routes, stage tables and conditional headings against source lines.
 Compare branches separately. Each includes routine reads, ancestors and required descendants once.
-Inspect indirect references and CLI JSON signals manually. Saved runs are evidence, not live installations.
+Check mixed headings and JSON signals. For token audits use scan --profile-state on authorized local runs.
 Use a local tokenizer and name the encoding. Character estimates round up after dividing by four.
 Neither measures host loading, cache or billing.
 

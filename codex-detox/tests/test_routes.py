@@ -218,3 +218,35 @@ class Routes(unittest.TestCase):
         self.assertIn('Summary flag found',rows[0]['detail'])
         self.assertNotIn('RT_CLI_PAYLOAD_921',str(rows))
         self.assertFalse(marker.exists())
+
+    def test_mixed_heading_keeps_routine_reads(self):
+        self.write('TASKER.md', '## Finish and maintain\nRead core.md. Read [file map](map.md).\n'
+                   '## Save, recover, and move\nConsult BUILD_VERIFICATION.md for historical pointers.\n'
+                   '## Next\nRead next.md.\nUse START_HERE.md for human controls.\n'
+                   'Read the selected run’s SOLUTION.md.')
+        for file in ('core.md','map.md','BUILD_VERIFICATION.md','next.md','START_HERE.md'):
+            self.write(file, 'guide')
+        rows = {r['title']:r['detail'] for r in self.rows()}
+        for name in ('core.md', 'next.md'):
+            self.assertIn(name, rows['Instruction reading cost'])
+        for name in ('map.md','BUILD_VERIFICATION.md','START_HERE.md'):
+            self.assertNotIn(name, rows['Instruction reading cost'])
+            self.assertIn(name, rows['Conditional reading paths'])
+        self.assertNotIn('Partial instruction coverage', rows)
+
+    def test_profile_aggregates_without_disclosing_keys_or_values(self):
+        for name in ('first', 'second'):
+            self.write(f'runs/{name}/.run.json', '{}')
+            self.write(f'runs/{name}/state.json', '{"snapshot":"Ω","PRIVATE_KEY":"PRIVATE_VALUE"}')
+        self.write('runs/third/.run.json', '{}')
+        self.write('runs/third/state.json', 'invalid')
+        self.assertNotIn('Saved state field sizes', str(self.rows()))
+        rows = str(instruction_inventory(self.project, profile_state=True))
+        self.assertIn('2/3 managed states', rows)
+        self.assertIn('snapshot — 8 bytes', rows)
+        self.assertIn('state profile skipped', rows)
+        self.assertNotIn('PRIVATE', rows)
+
+    def test_repeated_decision_output(self):
+        self.write('scripts/app.py', "print(json.dumps(dict(root_decisions=ledger)))")
+        self.assertIn('matching hashes', str(self.rows()))

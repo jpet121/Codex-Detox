@@ -73,6 +73,15 @@ Preserve unreferenced interrupted events without granting dispatch authority.
 Migrate legacy monolithic receipts through the eight-MiB reader; archive exact original bytes/SHA256 before replacing active records.
 Preserve larger/malformed records and every conflicting version for manual recovery.
 
+## Optional state profiling
+
+Use `scan --project "<absolute-project>" --profile-state` for a local token audit of managed runs.
+Default scans inspect metadata only for these runs. The flag parses state.json in up to 32 marked run folders,
+largest first, up to 1 MiB per file and 4 MiB total. Only aggregate compact JSON value byte counts
+are reported. Unrecognized keys are grouped. No run scripts execute. Check partial coverage.
+Compare full and compact outputs separately with trusted fixtures. Verify unchanged decisions are reusable
+only after a complete read with matching hashes. Require full fallback on a mismatch.
+
 ## Host admission and observations
 
 Bind host before-state to every preserved field; limit after-state to approved changes of existing fields.

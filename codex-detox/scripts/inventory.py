@@ -206,7 +206,7 @@ def instruction_lines(file, text, rules):
     return rows
 
 
-def instruction_inventory(project):
+def instruction_inventory(project, profile_state=False):
     rows, rules, inspected = [], {}, set()
     folders = dict.fromkeys([CONFIG, *ancestry(project)])
     for folder, name in product(folders, ['AGENTS.override.md', 'AGENTS.md']):
@@ -228,7 +228,7 @@ def instruction_inventory(project):
                 finding('Memory', 'Repeated instruction text',
                         '\n'.join(locations)+'\nRepetition alone proves no semantic conflict.', locations[0])
             )
-    rows.extend(route_inventory(project, finding))
+    rows.extend(route_inventory(project, finding, profile_state=profile_state))
     return rows
 
 

@@ -11,7 +11,7 @@ from review import render, annotate, ingest, decode_selection
 from journal import archive, observed
 
 
-def scan(project):
+def scan(project, profile_state=False):
     project = guarded(project)
     if not project.is_dir():
         raise ValueError('Select an existing project folder')
@@ -21,7 +21,7 @@ def scan(project):
         raise ValueError('Private run storage must be outside the audited project; set CODEX_HOME')
     folder.mkdir(parents=True,mode=0o700)
     rows, actions = skill_inventory(project,run)
-    rows += instruction_inventory(project) + connector_inventory(project)
+    rows += instruction_inventory(project, profile_state=profile_state) + connector_inventory(project)
     for area, detail in [('Interface','Chat/sidebar/artifact/mod metadata not supplied; no idle/unused inference.'),
                          ('Skills','Standard personal/project/ancestor stores inspected; host effective/plugin/custom inventory and use remain unknown.'),
                          ('Memory','Codex must assess meaning, conflicts, stale facts and important missing folder routes.'),
@@ -124,7 +124,8 @@ def undo(run, confirm):
 
 
 COMMANDS={
-    'scan':(scan,{'--project':dict(type=Path,default=Path.cwd())}),
+    'scan':(scan,{'--project':dict(type=Path,default=Path.cwd()),
+                  '--profile-state':dict(action='store_true', help='Profile managed state field sizes locally without reporting values')}),
     'latest':(latest,{}),
     'list':(list_actions,{}),
     'select':(select,{'--item':dict(type=int,action='append',required=True)}),
