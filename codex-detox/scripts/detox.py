@@ -8,6 +8,7 @@ sys.dont_write_bytecode = True
 from core import command_args, STATE, guarded, load, load_receipt, save, digest, run_path, now, require_equal, require_items
 from inventory import skill_inventory, instruction_inventory, connector_inventory, finding
 from review import render, annotate, ingest, decode_selection
+from brief import findings
 from journal import archive, observed
 
 
@@ -55,18 +56,31 @@ def select(run, item):
     print(path)
 
 
-def status(run):
+def status(run, summary=False):
     folder=run_path(run)
-    print(json.dumps(load(folder/'run.json'),indent=2))
+    info=load(folder/'run.json')
+    print(json.dumps(info,indent=2))
+    receipt=None
     for file in ['receipt.json','fence.json']:
         if (folder/file).exists():
-            print(file,json.dumps(load_receipt(folder/file),indent=2))
-    receipt=folder/'receipt.json'
-    if receipt.exists():
-        record=load_receipt(receipt)
-        if 'ids' in record:
-            audit=load(folder/'audit.json')
-            current={key:observed(audit['actions'][key],audit.get('version',1)==1) for key in record['ids']}
+            record=load_receipt(folder/file)
+            if file=='receipt.json':
+                receipt=record
+            if summary:
+                print(file, 'status', record.get('status','unknown'), 'direction', record.get('direction','unknown'),
+                      'pending/error fields', [k for k in ('pending','error') if k in record])
+            else:
+                print(file,json.dumps(record,indent=2))
+    if summary:
+        print('Orientation only. Read full status and history before recovery. No approval.')
+    if receipt is not None and 'ids' in receipt:
+        audit=load(folder/'audit.json')
+        current={key:observed(audit['actions'][key],audit.get('version',1)==1) for key in receipt['ids']}
+        if summary:
+            from collections import Counter
+            print('Current paths by role and state:', dict(Counter(
+                (role, state) for paths in current.values() for role, state in paths.items())))
+        else:
             print('Current paths: '+json.dumps(current,indent=2))
 
 
@@ -131,7 +145,8 @@ COMMANDS={
     'select':(select,{'--item':dict(type=int,action='append',required=True)}),
     'annotate':(annotate,{'--notes':dict(type=Path,required=True)}),
     'observe':(ingest,{'--notes':dict(type=Path,required=True)}),
-    'status':(status,{}),
+    'findings':(findings,{'--index':dict(action='store_true'),'--id':{},'--revision':{}}),
+    'status':(status,{'--summary':dict(action='store_true')}),
     'preview':(preview,{'--selection':dict(type=Path,required=True)}),
     'apply':(apply,{'--selection':dict(type=Path,required=True),'--confirm':dict(required=True)}),
     'undo':(undo,{'--confirm':dict(required=True)})}

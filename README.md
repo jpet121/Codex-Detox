@@ -32,12 +32,17 @@ python -B -m unittest discover -s codex-detox/tests -v
 node codex-detox/tests/review.cjs
 ```
 
-The self-audit tests check required links, deferred guides and a 9,600-character ceiling.
+From the kit directory, use `python -B scripts/detox.py findings --run <run>` for read-only triage.
+Add `--index` for titles and sources or `--id <unique-prefix> --revision <revision>` for a complete row.
+Use `status --run <run> --summary` for orientation only. Always read full status, evidence and comments before recovery or approval.
+See [diagnostics](codex-detox/references/diagnostics.md) for specialized measurements.
+
+Fresh audits have separate repository and installed-skill ceilings of 8,400 and 9,100 characters.
 With tiktoken installed and o200k_base already cached, set `DETOX_CHECK_TOKENS=1`
-when running the same tests to enforce the 1,775-token fresh-audit budget offline.
+when running the same tests to enforce the respective 1,550 and 1,675 token budgets offline.
 The scanner follows Read and Follow columns in stage tables and separates maintenance, recovery and debugging sections from routine reads.
 It skips stored runs identified by `runs/<id>/.run.json` and `state.json`, reporting aggregate sizes without reading those files.
-It inspects up to 32 Python CLI candidates (128 KiB each, 512 KiB total) for JSON print calls alongside state or history fields.
+It inspects up to 32 Python CLI candidates (128 KiB each, 512 KiB total) for JSON print calls with possible state, receipt or history inputs.
 These findings are prompts to benchmark trusted examples. They cannot prove what runs or how many tokens a command emits.
 
 The scanner recognizes mandatory phrases such as “Follow every” and “You must read”.

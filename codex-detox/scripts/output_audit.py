@@ -68,22 +68,83 @@ def state_profile(project, states, finding, problems):
     return finding('Memory', 'Saved state field sizes', '\n'.join(detail), project)
 
 
-def output_signal(nodes, sinks, compact):
-    """Require a JSON stdout path plus a candidate bulky structure in the same module."""
-    payloads, ledgers = [], set()
-    for node in nodes:
-        ledgers.update(fields(node) & {'root_decisions', 'run_decisions'})
-        if fields(node) & {'state', 'snapshot', 'history', 'change_history', 'claim_evidence',
-                           'root_decisions', 'run_decisions', 'inventory', 'manifest', 'reviewers'}:
-            payloads.append(node.lineno)
-    if sinks and payloads:
-        lines = ', '.join(str(n) for n in sorted(set(payloads))[:6])
+def output_signal(tree, compact):
+    """Trace printed values through simple assignments and local returns, without execution."""
+    functions = (ast.FunctionDef, ast.AsyncFunctionDef)
+    definitions = {node.name: node for node in tree.body if isinstance(node, functions)}
+    bindings, returns, pending = {}, {}, []
+    bulky = {'state', 'snapshot', 'history', 'change_history', 'claim_evidence',
+             'root_decisions', 'run_decisions', 'inventory', 'manifest', 'reviewers'}
+    commands = set()
+    scopes = [(tree, tree)]
+    while scopes:
+        scope, node = scopes.pop()
+        if isinstance(node, functions + (ast.ClassDef, ast.Lambda)):
+            scope = node
+        scopes.extend((scope, child) for child in ast.iter_child_nodes(node))
+        if (isinstance(node, ast.Call) and getattr(node.func, 'attr', '') == 'add_parser'
+                and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)):
+            commands.add(node.args[0].value)
+        if isinstance(node, ast.Return) and node.value:
+            returns.setdefault(scope, []).append(node.value)
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                for name in ast.walk(target):
+                    if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store):
+                        bindings.setdefault((scope, name.id), []).append(node.value)
+        if (isinstance(node, ast.Call) and getattr(node.func, 'id', '') == 'print'
+                and not any(k.arg == 'file' for k in node.keywords)):
+            for call in ast.walk(node):
+                if isinstance(call, ast.Call) and getattr(call.func, 'attr', '') == 'dumps':
+                    values = call.args[:1] or [kw.value for kw in call.keywords if kw.arg == 'obj']
+                    pending.extend((scope, value, node.lineno) for value in values)
+
+    seen, hits, keys = set(), set(), set()
+    while pending:
+        scope, node, sink = pending.pop()
+        if node in seen:
+            continue
+        seen.add(node)
+        found = fields(node) & bulky
+        if isinstance(node, ast.Call):
+            name = getattr(node.func, 'id', '')
+            if name == 'load_receipt':
+                found.add('receipt')
+            names = {name}
+            if isinstance(node.func, ast.Subscript):
+                dispatch = node.func.value
+                if isinstance(dispatch, ast.Call) and getattr(dispatch.func, 'id', '') == 'globals':
+                    names = commands
+                elif isinstance(dispatch, ast.Dict):
+                    names = {v.id for v in dispatch.values if isinstance(v, ast.Name)}
+            for candidate in names:
+                func = definitions.get(candidate)
+                pending.extend((func, value, sink) for value in returns.get(func, ()))
+        # A selected field does not print the whole backing record.
+        if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str):
+            if node.slice.value in bulky:
+                keys.add(node.slice.value)
+                hits.add((sink, node.lineno))
+            continue
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            owner = scope if (scope, node.id) in bindings else tree
+            for value in bindings.get((owner, node.id), ()):
+                if owner != scope or value.lineno <= node.lineno:
+                    pending.append((owner, value, sink))
+        if found:
+            keys.update(found)
+            hits.add((sink, node.lineno))
+        pending.extend((scope, child, sink) for child in ast.iter_child_nodes(node))
+    if hits:
+        lines = ', '.join(f'{source} to {sink}' for sink, source in sorted(hits)[:6])
         hint = 'Summary flag found. Compare it with full output.' if compact else 'Consider an opt-in summary.'
-        if ledgers:
+        if keys & {'root_decisions', 'run_decisions'}:
             hint += ' Check repeated decision text. Reuse prior reads only on matching hashes, otherwise return full text.'
-        return (f'JSON print at line {min(sinks)}. State, history or evidence fields at lines {lines}. '
-                'Same-file signal only. Confirm data flow and benchmark representative outputs. '
-                f'{hint} Preserve full evidence, changes and current checks. Nothing executed.')
+        if 'receipt' in keys:
+            hint += ' Measure receipt-heavy recovery separately from fresh status. Preserve complete history.'
+        return (f'Possible JSON stdout inputs at lines {lines}. Static candidates only. '
+                f'Confirm data flow and benchmark actual output. {hint} Nothing executed.')
 
 
 def local_calls(tree, path):
@@ -197,7 +258,7 @@ def cli_findings(paths, finding, problems):
             modules[path] = (sinks, compact, set(local_calls(tree, path)), defined,
                              sorted(n.lineno for n in nodes if duplicate_collection(n)),
                              sorted(set(manifest_lines(tree))))
-            signal = output_signal(nodes, sinks, compact)
+            signal = output_signal(tree, compact) if sinks else None
             if signal:
                 yield finding('Memory', 'Potential large JSON response', signal, path)
         except (OSError, ValueError, SyntaxError, RecursionError, OverflowError):

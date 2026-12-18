@@ -331,3 +331,26 @@ class Routes(unittest.TestCase):
         self.assertNotIn('AGENTS.md:3', note)
         self.assertNotIn('AGENTS.md:5', note)
         self.assertNotIn('secret', note.lower())
+
+    def test_only_printed_plan_is_a_candidate(self):
+        code = ("def store():\n    save(dict(state=value))\n"
+                "def preview():\n    plan=dict(title=value)\n    print(json.dumps(plan))")
+        self.write('scripts/app.py', code)
+        self.assertNotIn('Potential large JSON response', str(self.rows()))
+        self.write('scripts/app.py', code.replace('title=value', 'history=value'))
+        self.assertIn('Potential large JSON response', str(self.rows()))
+
+    def test_receipt_output_through_return(self):
+        self.write('scripts/app.py', 'def read():\n    return load_receipt(path)\n'
+                   'record = read()\nprint(json.dumps(record))')
+        self.assertIn('receipt-heavy recovery', str(self.rows()))
+
+    def test_selected_title_does_not_emit_receipt(self):
+        self.write('scripts/app.py', "data=load_receipt(path)\nprint(json.dumps(data['title']))")
+        self.assertNotIn('Potential large JSON response', str(self.rows()))
+
+    def test_dynamic_command_output(self):
+        self.write('scripts/app.py', "commands.add_parser('resume')\n"
+                   "def resume(): return dict(root_decisions=ledger), 0\n"
+                   "output, code = globals()[args.command]()\nprint(json.dumps(output))")
+        self.assertIn('matching hashes', str(self.rows()))

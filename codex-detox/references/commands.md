@@ -73,15 +73,6 @@ Preserve unreferenced interrupted events without granting dispatch authority.
 Migrate legacy monolithic receipts through the eight-MiB reader; archive exact original bytes/SHA256 before replacing active records.
 Preserve larger/malformed records and every conflicting version for manual recovery.
 
-## Optional state profiling
-
-Use `scan --project "<absolute-project>" --profile-state` for a local token audit of managed runs.
-Default scans inspect metadata only for these runs. The flag parses state.json in up to 32 marked run folders,
-largest first, up to 1 MiB per file and 4 MiB total. Only aggregate compact JSON value byte counts
-are reported. Unrecognized keys are grouped. No run scripts execute. Check partial coverage.
-Compare full and compact outputs separately with trusted fixtures. Verify unchanged decisions are reusable
-only after a complete read with matching hashes. Require full fallback on a mismatch.
-
 ## Host admission and observations
 
 Bind host before-state to every preserved field; limit after-state to approved changes of existing fields.
@@ -102,26 +93,3 @@ Use schedules.py only for enabled-only compatibility.
 Follow preview/prepare/verify/prepare-undo/verify-undo with exact `{id,title,enabled}` observations and token.
 Retain fresh same-provider responses separately; dispatch only from successful uninterrupted prepare, never repeated pending prepare.
 Perform account pause/resume through Codex's supported provider controls; no helper directly calls an account.
-
-## Markdown jobs
-
-Under Jobs/<label>/, ordinary single-link WORK.md and decision.md files identify a job.
-Discovery reports aggregate checkpoint and decision sizes. It excludes History/, Inputs/, Evidence/
-and Review/<stage>/context/ beneath marked jobs, including references into those locations.
-Audit an individual snapshot directly to include it. Verify List summaries separately from
-Resume reads. Preserve source checks and full ledger fallback when identity is uncertain.
-
-Missing names in stage output columns and job placeholders are possible generated records.
-Review their cited locations. Check ambiguous project-relative references manually.
-Inspect nested stage paths for debugging or review reads needed only under specific conditions.
-
-## Diagnose repeated CLI data
-
-Check JSON stdout findings across sibling Python modules. The bounded scan follows simple
-local imports and calls. Confirm actual data flow before measuring savings. Dynamic dispatch,
-unrelated calls and runtime filtering can change which collections reach the response.
-Compare full, compact and summary modes separately. Reconstruct every requested item and
-compare gates, tests and exit codes. Never infer approval from a shorter response.
-
-Review external historical Markdown links at their source lines. Verify approved profiles
-and versions before relocating a project. The scan does not open linked external files.

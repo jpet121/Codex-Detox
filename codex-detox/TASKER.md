@@ -15,6 +15,8 @@ python -B scripts/detox.py scan --project "<absolute-project>"
 python -B scripts/detox.py list --run <run>
 ```
 
+For compact reading use `findings --run <run> [--index]`. Expand with `--id <prefix> --revision <revision>` before decisions.
+For state profiling, Markdown jobs or CLI diagnosis consult [diagnostics](references/diagnostics.md).
 Follow every [analysis check](references/analysis.md) across all five areas.
 Use supported metadata only. Check available threads and schedules, redact observations and state evidence gaps.
 Tool visibility cannot establish authorization, activation or actual use.
