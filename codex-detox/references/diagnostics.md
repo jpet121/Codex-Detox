@@ -33,3 +33,8 @@ Review external historical Markdown links at their source lines. Verify approved
 and versions before relocating a project. The scan does not open linked external files.
 
 Benchmark fresh status and receipt-heavy status separately. Compare stored files only when read. Keep full recovery evidence.
+
+In FILES.md or an explicitly root-relative map, missing bare paths can resolve from the project root.
+Markdown links retain document-relative semantics. Check Result columns for generated files.
+Trace dynamic decision keys. Where request IDs and manifest references already exist, measure
+residual statistics and single-record views before proposing more compression.

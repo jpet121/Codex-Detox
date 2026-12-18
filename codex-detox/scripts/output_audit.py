@@ -76,12 +76,13 @@ def output_signal(tree, compact):
     bulky = {'state', 'snapshot', 'history', 'change_history', 'claim_evidence',
              'root_decisions', 'run_decisions', 'inventory', 'manifest', 'reviewers'}
     commands = set()
+    decision_writes = {}
     scopes = [(tree, tree)]
     while scopes:
         scope, node = scopes.pop()
         if isinstance(node, functions + (ast.ClassDef, ast.Lambda)):
             scope = node
-        scopes.extend((scope, child) for child in ast.iter_child_nodes(node))
+        scopes.extend((scope, child) for child in reversed(list(ast.iter_child_nodes(node))))
         if (isinstance(node, ast.Call) and getattr(node.func, 'attr', '') == 'add_parser'
                 and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)):
             commands.add(node.args[0].value)
@@ -90,6 +91,13 @@ def output_signal(tree, compact):
         if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             for target in targets:
+                if isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name):
+                    key = target.slice
+                    expressions = bindings.get((scope, key.id), ()) if isinstance(key, ast.Name) else [key]
+                    if any(isinstance(part, ast.Constant) and part.value in
+                           ('_decisions', 'root_decisions', 'run_decisions')
+                           for expr in expressions for part in ast.walk(expr)):
+                        decision_writes.setdefault((scope, target.value.id), set()).add(node.lineno)
                 for name in ast.walk(target):
                     if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store):
                         bindings.setdefault((scope, name.id), []).append(node.value)
@@ -129,6 +137,10 @@ def output_signal(tree, compact):
             continue
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
             owner = scope if (scope, node.id) in bindings else tree
+            for line in decision_writes.get((owner, node.id), ()):
+                if line <= node.lineno:
+                    hits.add((sink, line))
+                    keys.add('dynamic_decisions')
             for value in bindings.get((owner, node.id), ()):
                 if owner != scope or value.lineno <= node.lineno:
                     pending.append((owner, value, sink))
@@ -139,7 +151,9 @@ def output_signal(tree, compact):
     if hits:
         lines = ', '.join(f'{source} to {sink}' for sink, source in sorted(hits)[:6])
         hint = 'Summary flag found. Compare it with full output.' if compact else 'Consider an opt-in summary.'
-        if keys & {'root_decisions', 'run_decisions'}:
+        if 'dynamic_decisions' in keys:
+            hint += ' Check dynamic decision keys and verified index fallback.'
+        if keys & {'root_decisions', 'run_decisions', 'dynamic_decisions'}:
             hint += ' Check repeated decision text. Reuse prior reads only on matching hashes, otherwise return full text.'
         if 'receipt' in keys:
             hint += ' Measure receipt-heavy recovery separately from fresh status. Preserve complete history.'
@@ -224,6 +238,15 @@ def response_paths(modules, finding):
                 continue
             message = [f'JSON stdout in {source_path.name} line {min(sinks)}.',
                        'Static call candidates only. Verify actual response data before estimating savings.']
+            if compact == 'shared':
+                message.append('Shared manifests and request IDs detected. Check full output separately. '
+                               'Measure remaining statistics and selected records in compact views.')
+                if duplicates:
+                    message.append(f'Full collection candidates at lines {duplicates[:6]}.')
+                if manifests:
+                    message.append(f'Rule manifest candidates at lines {manifests[:6]}.')
+                yield finding('Memory', 'Compare full and compact JSON', ' '.join(message), path)
+                continue
             if duplicates:
                 message.append(f'Collection and filtered copy at lines {duplicates[:6]}. Check whether IDs can replace repeated content.')
             if manifests:
@@ -254,6 +277,10 @@ def cli_findings(paths, finding, problems):
                              for c in ast.walk(n))]
             compact = any(isinstance(n, ast.Constant) and n.value in ('--summary', '--compact', '--brief')
                           for n in nodes)
+            labels = {n.value for n in nodes if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+            labels.update(n.arg for n in nodes if isinstance(n, ast.keyword))
+            if compact and {'manifest_refs', 'evidence_request_ids', 'manifests'} <= labels:
+                compact = 'shared'
             defined = {n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
             modules[path] = (sinks, compact, set(local_calls(tree, path)), defined,
                              sorted(n.lineno for n in nodes if duplicate_collection(n)),

@@ -86,7 +86,7 @@ def prose(text, outputs=None):
             if header and len(header) == len(cells) and all(re.fullmatch(r':?-+:?', c) for c in cells):
                 columns = [i for i,c in enumerate(header) if READ_COLUMN.fullmatch(c)]
                 output_columns = [i for i,c in enumerate(header)
-                                  if re.match(r'^(?:save under|outputs?|deliverables?)\b', c, re.I)]
+                                  if re.match(r'^(?:save under|outputs?|results?|deliverables?)\b', c, re.I)]
                 continue
             if columns is not None:
                 if outputs is not None and columns:
@@ -265,6 +265,7 @@ def route_inventory(project, finding, profile_state=False):
     rows, problems, cache = [], set(), {}
     budget = 4 * 1024 * 1024
     historical_links = set()
+    rooted = set()
     generated, ambiguous, skipped = set(), set(), set()
     jobs = {}
     declared = set()
@@ -284,12 +285,19 @@ def route_inventory(project, finding, profile_state=False):
             data = read_bytes(path, min(MAX_BYTES, budget))
             budget -= len(data)
             text = data.decode('utf-8-sig')
+            # Explicit Markdown links always retain document-relative semantics.
+            plain_refs, linked_refs = set(), set()
+            root_map = path.name.lower() == 'files.md' or re.search(
+                r'(?im)^paths (?:are relative to|start at) (?:the )?(?:project|tasker) root\b', text)
             # Check links on any prose line, including wrapped lists with no reading verb.
             # Never open the destination or include external names in findings.
             for line, content, _ in prose(text):
                 for ref in REF.finditer(content):
                     if not ref[1]:
+                        if root_map:
+                            plain_refs.add((line, ref[2] or ref[3]))
                         continue
+                    linked_refs.add((line, unquote(ref[1])))
                     target = unquote(ref[1]).replace(chr(92), '/')
                     if '://' in target or not re.search(r'(?:^|/)(?:runs?|history|archives?|snapshots?)/', target, re.I):
                         continue
@@ -300,6 +308,8 @@ def route_inventory(project, finding, profile_state=False):
             refs = list(islice(references(text, outputs), 129))
             if path.parent == project:
                 declared.update(outputs)
+            rooted.update((path, line, target) for line, target, _ in refs
+                          if (line, target) in plain_refs - linked_refs)
             cache[path] = (len(data), len(text), refs,
                            bool(re.search(r'(?im)^\s*(?:always |must )?run\s+', text)))
         except (OSError, ValueError):
@@ -358,7 +368,14 @@ def route_inventory(project, finding, profile_state=False):
                                 continue
                             # Report likely project-relative paths without silently redirecting links.
                             if path.parent != project and '..' not in Path(target).parts and guarded(project/target).is_file():
-                                ambiguous.add(origin)
+                                if (path, line, target) in rooted:
+                                    dest = project/target
+                                    evidence = evidence_path(project, dest)
+                                    if evidence:
+                                        skipped.add(evidence)
+                                        continue
+                                else:
+                                    ambiguous.add(origin)
                     except (OSError, ValueError):
                         problems.add('inaccessible or linked path')
                         continue

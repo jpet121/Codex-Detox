@@ -354,3 +354,32 @@ class Routes(unittest.TestCase):
                    "def resume(): return dict(root_decisions=ledger), 0\n"
                    "output, code = globals()[args.command]()\nprint(json.dumps(output))")
         self.assertIn('matching hashes', str(self.rows()))
+
+    def test_root_file_map_and_explicit_links(self):
+        self.write('AGENTS.md', 'Read docs/FILES.md.')
+        self.write('docs/FILES.md', 'Read stages/plan.md.')
+        self.write('stages/plan.md', 'Plan')
+        self.assertNotIn('Partial instruction coverage', str(self.rows()))
+        self.assertIn('stages/plan.md —', str(self.rows()))
+        self.write('docs/FILES.md', 'Read [broken](stages/plan.md).')
+        self.assertIn('Partial instruction coverage', str(self.rows()))
+
+    def test_result_column_marks_generated_files(self):
+        self.write('TASKER.md', '| Stage | Read | Result |\n|---|---|---|\n'
+                   '| Draft | stage.md | Save TRACE.md |')
+        self.write('stage.md', 'Read TRACE.md.')
+        self.assertIn('Generated job references', str(self.rows()))
+        self.assertNotIn('Partial instruction coverage', str(self.rows()))
+
+    def test_dynamic_decisions_reach_json(self):
+        self.write('cli.py', "def ledgers():\n    result={}\n    key=scope+'_decisions'\n"
+                   "    result[key]=entry\n    return result\nprint(json.dumps(ledgers()))")
+        self.assertIn('dynamic decision keys', str(self.rows()))
+        self.write('cli.py', "other={}\nother[f'{scope}_decisions']=entry\nprint(json.dumps({}))")
+        self.assertNotIn('dynamic decision keys', str(self.rows()))
+
+    def test_shared_manifests_distinguished_from_full_view(self):
+        self.write('cli.py', "flag='--compact'\nprint(json.dumps(dict(all=rows,selected=[x for x in rows if x],"
+                   "manifest_refs=refs,evidence_request_ids=ids,manifests=pool)))")
+        self.assertIn('Compare full and compact JSON', str(self.rows()))
+        self.assertNotIn('JSON response duplication risk', str(self.rows()))
