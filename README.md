@@ -21,13 +21,22 @@ Use Python's standard library; require no server, daemon, subscription or Token 
 Keep private runs under `$CODEX_HOME/detox-runs`, normally `~/.codex/detox-runs`, outside audited projects.
 Use local evidence offline; verify account operations through supported controls and fresh provider readback.
 
-Read [commands/recovery](codex-detox/references/commands.md), [capability limits](codex-detox/references/support.md) and [provenance](PROVENANCE.md).
+For a fresh audit, follow [TASKER](codex-detox/TASKER.md) and the five-area checklist.
+For changes or recovery, use [review](codex-detox/references/review.md),
+[commands](codex-detox/references/commands.md) and [control boundaries](codex-detox/references/support.md).
+See [provenance](PROVENANCE.md) for source history.
 
 ```text
 python -B codex-detox/scripts/demo.py
 python -B -m unittest discover -s codex-detox/tests -v
 node codex-detox/tests/review.cjs
 ```
+
+The self-audit tests check required links, deferred guides and a 9,600-character ceiling.
+With tiktoken installed and o200k_base already cached, set `DETOX_CHECK_TOKENS=1`
+when running the same tests to enforce the 1,775-token fresh-audit budget offline.
+The scanner recognizes mandatory phrases such as “Follow every” and “You must read”.
+Inspect conditional wording manually before drawing conclusions about actual use.
 
 ![Read the recorded regression result](images/verification.svg)
 

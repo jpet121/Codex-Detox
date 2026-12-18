@@ -29,7 +29,7 @@ Include unchecked-item comments; resolve questions, conflicts and overlapping ch
 
 ## 5. Preview
 
-Review the [exact-plan checklist](TASKER.md#review-and-authorize), including locations, file diffs, account identities and backups.
+Review the [exact-plan checklist](references/review.md#review-and-authorize), including locations, file diffs, account identities and backups.
 Check retained availability, undo options and irreversible consequences; keep unsupported actions pending.
 
 ## 6. Approve and apply
@@ -47,4 +47,4 @@ Request completed/failed/blocked/skipped/unsupported results, reports and receip
 Request an undo preview when needed; approve undo separately and preserve later edits/conflicting versions.
 Audit afresh after undo; keep recovery/report locations. Request report-only recurrence only when wanted.
 
-Read [TASKER.md](TASKER.md) for operating rules, [commands](references/commands.md) for recovery and [boundaries](references/support.md) for capabilities.
+For operating rules see [TASKER.md](TASKER.md). For recovery see [commands](references/commands.md). For capabilities see [boundaries](references/support.md).

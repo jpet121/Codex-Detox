@@ -15,10 +15,19 @@ MAX_DIRS = 512
 MAX_DEPTH = 6
 MAX_BYTES = 262144
 MAX_ENTRIES = 10000
-READ = re.compile(r'^\s*(?:(?:[-*+] |\d+[.)] )\s*)?(?:always |must )?(?:read|load|review|consult|open)\s+', re.I)
+READ = re.compile(
+    r'^\s*(?:(?:[-*+]|\d+[.)])\s+)?'
+    r'(?:(?:you must|must|always|you are required to)\s+)?'
+    r'(?:(?:read|load|review|consult|open|follow|adhere to|refer to)\s+|required reading:\s*)',
+    re.I,
+)
 REF = re.compile(r'\[[^\]]*\]\(\s*<?([^)>]+?\.md)(?:#[^)>]*)?>?\s*\)|'
                  r'`([^`]+?\.md)`|(?<![\w:/<>.-])([.\w/-]+\.md)\b', re.I)
-CONDITION = re.compile(r'\b(?:if|when|unless|only for|before (?:engineering|maintenance|modifying|changing|editing|starting another)|on demand|as needed|for existing|for an existing)\b', re.I)
+CONDITION = re.compile(
+    r'\b(?:if|when|unless|only for|before (?:engineering|maintenance|modifying|changing|'
+    r'editing|starting another|applying|undo|recovery)|on demand|as needed|as applicable|'
+    r'for (?:an? )?(?:existing|recovery|installation|undo|maintenance|resum(?:e|ing)))\b', re.I,
+)
 
 
 def directives(text):
@@ -38,7 +47,8 @@ def directives(text):
         if re.match(r'(?:applicable|relevant|this guide|its|their|the resulting|the generated)\b', body, re.I):
             continue
         sentence = re.split(r'[.!?](?:\s|$)|;', body, maxsplit=1)[0]
-        if CONDITION.search(sentence):
+        # Conditions in paths (e.g. docs/when.md) do not qualify the directive.
+        if CONDITION.search(REF.sub(' ', sentence)):
             continue
         for match in REF.finditer(sentence):
             value = unquote(next(v for v in match.groups() if v)).strip()

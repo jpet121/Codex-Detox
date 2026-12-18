@@ -87,3 +87,30 @@ class Routes(unittest.TestCase):
         rows = self.rows()
         self.assertTrue(any(r['title']=='Partial instruction coverage' for r in rows))
         self.assertFalse(any('forbidden' in r['detail'] for r in rows))
+
+    def test_original_detox_required_links(self):
+        self.write('AGENTS.md', 'Read [TASKER.md](codex-detox/TASKER.md) before auditing or changing setup.')
+        self.write('codex-detox/TASKER.md',
+                   'Read [commands](references/commands.md); scan read-only.\n'
+                   'Follow every [analysis check](references/analysis.md) and [control boundary](references/support.md).')
+        for stem in ('analysis', 'commands', 'support'):
+            self.write(f'codex-detox/references/{stem}.md', 'Required guidance.')
+        detail = next(r['detail'] for r in self.rows() if r['title']=='Instruction reading cost')
+        self.assertIn('5 unique files', detail)
+        self.assertIn('analysis.md', detail)
+        self.assertIn('support.md', detail)
+
+    def test_mandatory_phrases(self):
+        for prefix in ('Follow every', 'You must read', 'Required reading:', 'Always follow',
+                       '2) Consult', '- Adhere to', 'You are required to review', 'Refer to'):
+            with self.subTest(prefix=prefix):
+                self.assertEqual(list(directives(prefix+' [policy](docs/when.md#scope).')),
+                                 [(1, 'docs/when.md')])
+
+    def test_deferred_directives_are_not_routine(self):
+        for line in ('Follow instructions in plan.md if approved.', 'Follow undo.md for recovery.',
+                     'Before applying, follow actions.md.', 'Consult support.md as needed.',
+                     'Never follow bad.md.', 'Follow steps.md only for maintenance.',
+                     'Follow [guide](https://example.org/guide.md).'):
+            with self.subTest(line=line):
+                self.assertEqual(list(directives(line)), [])
