@@ -1,7 +1,35 @@
-# Codex-Detox
+# Codex Detox
 
-Start with [the eight-step cleanup workflow](codex-detox/START_HERE.md).
-Point Codex here and name the target build:
+Audit Codex instructions and linked guides to find what consumes context before you change project files.
+
+**Who it helps**
+
+Teams that maintain coding agent instructions.
+
+## Why it matters
+
+Nested folders can add instructions that are easy to overlook.
+
+The report highlights costly reads so you can decide what to shorten.
+
+## Quick start
+
+Use Codex with access to the project folder.
+
+1. Open [TASKER.md](TASKER.md).
+2. Ask Codex to audit your project and report only.
+
+**Expected result**
+
+You can see instruction costs for the project and its nested folders.
+
+## Limits
+
+Keep the first run read-only. Review findings before cleanup.
+
+## Help
+
+Follow the [eight steps](codex-detox/START_HERE.md) for the full review.
 
 > Read TASKER.md. Audit my project at `<full project path>` with Codex Detox. Audit and report only.
 
