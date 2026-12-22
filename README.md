@@ -14,28 +14,13 @@ The report highlights costly reads so you can decide what to shorten.
 
 ## Quick start
 
-Use Codex with access to the project folder.
-
-1. Open [TASKER.md](TASKER.md).
-2. Ask Codex to audit your project and report only.
-
-**Expected result**
-
-You can see instruction costs for the project and its nested folders.
-
-## Limits
-
-Keep the first run read-only. Review findings before cleanup.
-
-## Help
-
-Follow the [eight steps](codex-detox/START_HERE.md) for the full review.
+Open this folder in Codex. Replace the project path in this read-only request.
 
 > Read TASKER.md. Audit my project at `<full project path>` with Codex Detox. Audit and report only.
 
 ![Follow the folder workflow](images/workflow.svg)
 
-Review all five areas through [TASKER](codex-detox/TASKER.md).
+Follow the [eight steps](codex-detox/START_HERE.md) to review all five areas. Review the findings before approving changes.
 The scan reports [instruction reading costs](codex-detox/references/analysis.md#measure-project-reading-costs)
 for the project and nested folders. It highlights large linked guides and decision logs,
 estimates tokens offline and reports conditional paths separately. Command output stays outside the estimates.
@@ -44,12 +29,11 @@ Choose actions in chat or the optional private report; include every comment, ev
 Preview and approve an exact plan separately; preserve backups and inspect receipts after interruption.
 
 Use this folder directly, or follow [safe skill installation](codex-detox/references/commands.md#install-the-personal-skill).
-Use Python3.11+, a browser and Git for automatic ownership checks.
+Use Python 3.11+, a browser and Git for automatic ownership checks.
 Use Python's standard library; require no server, daemon, subscription or Token Mods.
 Keep private runs under `$CODEX_HOME/detox-runs`, normally `~/.codex/detox-runs`, outside audited projects.
 Use local evidence offline; verify account operations through supported controls and fresh provider readback.
 
-For a fresh audit, follow [TASKER](codex-detox/TASKER.md) and the five-area checklist.
 For changes or recovery, use [review](codex-detox/references/review.md),
 [commands](codex-detox/references/commands.md) and [control boundaries](codex-detox/references/support.md).
 See [provenance](PROVENANCE.md) for source history.
