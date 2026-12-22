@@ -40,8 +40,6 @@ See [provenance](PROVENANCE.md) for source history.
 
 ```text
 python -B codex-detox/scripts/demo.py
-python -B -m unittest discover -s codex-detox/tests -v
-node codex-detox/tests/review.cjs
 ```
 
 From the kit directory, use `python -B scripts/detox.py findings --run <run>` for read-only triage.
@@ -49,9 +47,6 @@ Add `--index` for titles and sources or `--id <unique-prefix> --revision <revisi
 Use `status --run <run> --summary` for orientation only. Always read full status, evidence and comments before recovery or approval.
 See [diagnostics](codex-detox/references/diagnostics.md) for specialized measurements.
 
-Fresh audits have separate repository and installed-skill ceilings of 8,400 and 9,100 characters.
-With tiktoken installed and o200k_base already cached, set `DETOX_CHECK_TOKENS=1`
-when running the same tests to enforce the respective 1,550 and 1,675 token budgets offline.
 The scanner follows Read and Follow columns in stage tables and separates maintenance, recovery and debugging sections from routine reads.
 It skips stored runs identified by `runs/<id>/.run.json` and `state.json`, reporting aggregate sizes without reading those files.
 It inspects up to 32 Python CLI candidates (128 KiB each, 512 KiB total) for JSON print calls with possible state, receipt or history inputs.
@@ -61,13 +56,6 @@ The scanner recognizes mandatory phrases such as “Follow every” and “You m
 It checks later sentences, simple wrapped instructions and conditions such as “For screens, read UI.md”.
 Each branch includes the routine files, its ancestors and required dependencies once. Compare branches separately.
 Check the cited lines for ambiguous conditions, indirect routes and actual use. The scanner never executes instructions.
-
-![Read the recorded regression result](images/verification.svg)
-
-Treat the second image as a regression excerpt, not a browser screenshot or audit certificate.
-Use current draft PR evidence.
-Distinguish fixtures from native-platform, browser, live-provider and intended-person validation.
-Retain draft status while required quality/acceptance checks remain pending.
 
 ## Measure tool responses
 
