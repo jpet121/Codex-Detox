@@ -1,257 +1,284 @@
-"""Inspect scoped evidence and compare complete skill bundles."""
-import os
-import re
-import stat
-import subprocess
-import tomllib
-from contextlib import contextmanager
-from itertools import product
-from urllib.parse import unquote
+"""Gather evidence without running project code."""
 
-from routes import route_inventory
-from core import CONFIG, PERSONAL, digest, guarded, read_bytes, now, file_identity, require_bound, require_equal
+from datetime import datetime, timezone
+
+from core import CONFIG, Path, check, digest, guard, hashlib, os, raw, re, stat
+
+PERSONAL = Path.home() / ".agents/skills"
 
 
-def ancestry(project):
-    chain = [project, *project.parents]
-    for index, folder in enumerate(chain):
-        if (folder / '.git').exists():
-            return list(reversed(chain[:index + 1]))
-    return [project]
+def finding(area, title, detail, source):
+    return dict(
+        id=digest([area, title, str(source), detail]),
+        area=area,
+        title=title,
+        detail=detail,
+        source=str(source),
+        folder=str(Path(source).parent),
+        actions=["Keep", "Manual review"],
+        origin="local",
+        coverage="Local filesystem",
+        observed_at=datetime.now(timezone.utc).isoformat(),
+    )
 
 
-def git_checked(root, *args, allowed=(0,)):
-    env = {k:v for k,v in os.environ.items() if not k.startswith('GIT_')}
-    result=subprocess.run(['git','--no-optional-locks','--literal-pathspecs','-C',str(root),*args],
-                          env=env,capture_output=True,timeout=10)
-    require_equal(result.returncode in allowed,True,'Git verification failed; keep skill for manual review')
-    return result
-
-
-def ownership(path):
-    root = next((p for p in path.parents if (p / '.git').exists()), None)
-    if root is None:
-        return '', None
-    try:
-        relative = path.relative_to(root).as_posix()
-        index = git_checked(root, 'ls-files', '--cached', '-z', '--', relative)
-        if index.stdout:
-            return 'Git tracks this skill or index verification failed', None
-        head = git_checked(root, 'rev-parse', '--verify', '-q', 'HEAD',allowed=(0,1))
-        if head.returncode == 0:
-            tree = git_checked(root, 'ls-tree', '-z', 'HEAD', '--', relative)
-            if tree.stdout:
-                return 'HEAD contains this skill or history verification failed', None
-        else:
-            require_equal(head.returncode,1,'Git history unavailable')
-        metadata = git_checked(root, 'rev-parse', '--absolute-git-dir')
-        return '', guarded(os.fsdecode(metadata.stdout.rstrip(b'\r\n')))
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        return 'Git ownership unavailable; automatic move refused', None
-
-
-def bundle(folder, legacy=False):
-    """Read current bundles or decode established legacy single-file fingerprints."""
-    if legacy:
-        require_equal(set(folder.iterdir()),{folder/'SKILL.md'},'Legacy receipt only supports a single SKILL.md')
-        return dict(fingerprint=digest([read_bytes(folder/'SKILL.md').hex(),stat.S_IMODE((folder/'SKILL.md').stat().st_mode)]))
-    text = read_bytes(folder / 'SKILL.md').decode('utf-8-sig')
-    header = re.match(r'\A---\r?\n(.*?)\r?\n---(?:\r?\n|$)', text, re.S)
-    name = header and re.search(r'^name:\s*[\x27\"]?([a-z0-9-]+)[\x27\"]?\s*$', header[1], re.M)
-    if not name:
-        raise ValueError(f'Invalid skill frontmatter: {folder}')
-    manifest, stack, total = {}, [folder], 0
-    while stack:
-        path = guarded(stack.pop())
-        info = path.lstat()
-        relative = path.relative_to(folder).as_posix()
-        require_bound(len(manifest),4095,f'Bundle exceeds 4096 entries: {folder}')
-        require_bound(len(path.relative_to(folder).parts),64,f'Bundle exceeds depth64: {folder}')
-        if path.name == '.git':
-            raise ValueError(f'Incomplete or embedded bundle: {path}')
-        mode = stat.S_IMODE(info.st_mode)
-        if stat.S_ISDIR(info.st_mode):
-            manifest[relative] = ['directory', mode]
-            stack.extend(sorted(path.iterdir(), reverse=True))
-        elif stat.S_ISREG(info.st_mode):
-            total += info.st_size
-            require_bound(total,33554432,'Bundle exceeds 32 MiB')
-            identity=file_identity(path,33554432)
-            manifest[relative] = [identity['sha256'], mode]
-        else:
-            raise ValueError(f'Special or hard-linked bundle entry: {path}')
-    return {'name':name[1], 'manifest':manifest, 'fingerprint':digest(manifest)}
-
-
-def finding(area, title, detail, source, **extra):
-    return dict(id=digest([area,title,str(source),detail]), area=area, title=title, detail=detail,
-                source=str(source), folder=str(source), actions=['Keep','Manual review'],
-                origin='local', observed_at=now(), coverage='scoped local paths; host loading/use unknown', **extra)
-
-
-@contextmanager
-def inventory_errors(rows, area, title, source, detail=None):
-    try:
-        yield
-    except (ValueError, OSError) as exc:
-        rows.append(finding(area, title, str(exc) if detail is None else detail, source))
-
-
-def skill_inventory(project, run):
-    copies, rows, names, stored = [], [], {}, {}
-    roots = [PERSONAL, *(p / '.agents/skills' for p in ancestry(project))]
-    for root in dict.fromkeys(roots):
-        folders = []
-        with inventory_errors(rows, 'Skills', 'Incomplete inventory', root):
-            root = guarded(root)
-            if root.is_dir():
-                folders = sorted(root.iterdir())
-        for folder in folders:
-            present = False
-            with inventory_errors(rows, 'Skills', 'Manual review', folder):
-                folder = guarded(folder)
-                present = (folder / 'SKILL.md').exists()
-            if not present:
-                continue
-            with inventory_errors(rows, 'Skills', 'Manual review', folder):
-                entry = bundle(folder)
-                copies.append((folder, entry))
-                names.setdefault(entry['name'], []).append((folder, entry))
-                stored.setdefault((folder.parent, entry['name'], entry['fingerprint']), folder)
-    skill_rows, actions = compare_skills(project, run, copies, names, stored)
-    rows.extend(skill_rows)
-    return rows, actions
-
-
-def compare_skills(project, run, copies, names, stored):
-    rows, actions = [], {}
-    for folder, entry in copies:
-        detail = (
-            f'Stored skill: {folder}\n'
-            'Loaded state, use history, category and context impact: unknown.'
+def movable(p):
+    check(
+        p.name != "codex-detox" and not Path(__file__).resolve().is_relative_to(p),
+        "Executing kit is protected",
+    )
+    if p.exists():
+        header = (
+            raw(p / "SKILL.md").decode("utf-8-sig").replace(chr(13), "").split(chr(10) + "---", 1)[0]
         )
-        for other, value in names[entry['name']]:
-            if other == folder:
+        check(
+            not re.search(r"""(?m)^name:[ ]*['"]?codex-detox['"]?[ ]*$""", header), "Kit name protected"
+        )
+    import subprocess as sp
+
+    for parent in p.parents:
+        if (parent / ".git").exists():
+
+            def git(*args, optional=False):
+                r = sp.run(
+                    ["git", "--no-optional-locks", "--literal-pathspecs", "-C", str(parent), *args],
+                    env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+                    timeout=10,
+                    capture_output=True,
+                )
+                check(
+                    r.returncode == 0 or optional and r.returncode == 1, "Cannot verify Git ownership"
+                )
+                return r.stdout
+
+            name = p.relative_to(parent).as_posix()
+            check(
+                not git("ls-files", "-z", "--", name)
+                and (
+                    not git("rev-parse", "--verify", "-q", "HEAD", optional=True)
+                    or not git("ls-tree", "-z", "HEAD", "--", name)
+                ),
+                "Tracked skill",
+            )
+            return guard(os.fsdecode(git("rev-parse", "--absolute-git-dir").strip()))
+    return None
+
+
+def destination(p, project, run):
+    metadata = movable(p)
+    base = metadata / "codex-detox-backups" if metadata else project / ".codex-detox-backups"
+    return base / run / p.name
+
+
+def validate_archive(x, project, run):
+    check(set(x) == {"source", "keep", "backup", "fingerprint"})
+    p = guard(x["source"])
+    other = guard(x["keep"])
+    check(p.parent == project / ".agents/skills" and other.parent == PERSONAL and other != p)
+    check(guard(x["backup"]) == destination(p, project, run), "Backup path changed")
+
+
+def bundle(p, legacy=False):
+    doc = p / "SKILL.md"
+    if legacy:
+        check(list(p.iterdir()) == [doc])
+        return digest([raw(doc).hex(), stat.S_IMODE(doc.stat().st_mode)])
+    header = raw(doc).decode("utf-8-sig").replace("\r\n", "\n").split("\n---", 1)
+    check(
+        len(header) == 2
+        and header[0].startswith("---\n")
+        and re.search(r"""(?m)^name:\s*['"]?[a-z0-9-]+['"]?\s*$""", header[0]),
+        "Missing skill name",
+    )
+    items = {}
+    todo = [p]
+    size = 0
+    while todo:
+        q = guard(todo.pop())
+        s = q.stat()
+        check(
+            q.name != ".git" and len(q.relative_to(p).parts) <= 64,
+            "Embedded repository or excessive depth",
+        )
+        if q.is_dir():
+            val = "directory"
+            for child in q.iterdir():
+                check(len(items) + len(todo) < 4095, "Skill too large")
+                todo.append(child)
+        else:
+            size += s.st_size
+            check(size <= 33554432)
+            val = hashlib.sha256(raw(q, 33554432)).hexdigest()
+        items[q.relative_to(p).as_posix()] = [val, stat.S_IMODE(s.st_mode)]
+    return digest(items)
+
+
+def roots(p):
+    boundary = next((q for q in (p, *p.parents) if (q / ".git").exists()), p)
+    while True:
+        yield p
+        if p == boundary:
+            return
+        p = p.parent
+
+
+def _folders(store, rows):
+    if not store.exists():
+        return ()
+    try:
+        folders = sorted(guard(store).iterdir())
+    except (OSError, ValueError):
+        rows.append(finding("Skills", "Unavailable store", "Check access or links", store))
+        return ()
+    return folders
+
+
+def _server_state(settings):
+    if not isinstance(settings, dict):
+        return "Invalid server settings"
+    return "Disabled in configuration" if settings.get("enabled") is False else "Declared"
+
+
+def skills(project, run):
+    rows = []
+    actions = {}
+    known = {}
+    for store in dict.fromkeys([PERSONAL, *(p / ".agents/skills" for p in roots(project))]):
+        folders = _folders(store, rows)
+        for p in folders:
+            if p.name.startswith("."):
                 continue
-            original = entry['manifest']
-            comparison = value['manifest']
-            changed = sorted(
-                key for key in original.keys() | comparison.keys()
-                if original.get(key) != comparison.get(key)
+            try:
+                f = bundle(p)
+            except (ValueError, OSError):
+                rows.append(
+                    finding(
+                        "Skills", "Incomplete skill", "Check the manifest, links and file sizes.", p
+                    )
+                )
+                continue
+            twin = known.get(f)
+            row = finding(
+                "Skills",
+                "Duplicate bundle" if twin else "Installed skill",
+                "Matches " + str(twin) if twin else "Usage unknown",
+                p,
             )
-            detail += '\nBundle differences: ' + (
-                ', '.join(changed[:40]) if changed else f'none versus {other}'
-            )
-        row = finding('Skills', entry['name'], detail, folder)
-        retained = stored.get((PERSONAL, entry['name'], entry['fingerprint']))
-        action = archive_candidate(project, run, folder, entry, retained, row)
-        if action:
-            actions[row['id']] = action
-        rows.append(row)
+            rows.append(row)
+            if store == PERSONAL:
+                known[f] = p
+            if twin and store == project / ".agents/skills" and store != PERSONAL:
+                try:
+                    backup = destination(p, project, run)
+                except (ValueError, OSError):
+                    continue
+                action = dict(source=str(p), keep=str(twin), fingerprint=f, backup=str(backup))
+                row["id"] = digest(action)
+                actions[row["id"]] = action
+                row["actions"].append("Archive project copy")
     return rows, actions
 
 
-def archive_candidate(project, run, folder, entry, retained, row):
-    reason, meta = ownership(folder)
-    if reason:
-        row['detail'] += '\n' + reason
-    if not retained or reason:
-        return None
-    if folder.parent != project / '.agents/skills':
-        return None
-    if folder.parent == PERSONAL:
-        return None
-    if entry['name'] == 'codex-detox':
-        return None
-    base = meta / 'codex-detox-backups' if meta else project / '.codex-detox-backups'
-    action = dict(
-        source=str(folder),
-        backup=str(base / run / folder.name),
-        keep=str(retained),
-        fingerprint=entry['fingerprint'],
-    )
-    row.update(
-        id=digest(action),
-        actions=['Archive project copy', 'Keep'],
-        detail=row['detail'] + f'\nRetain {retained}; preview path-dependent effects before archive.',
-    )
-    return action
+def _inspect_rules(file, data, project, locations, rows):
+    from routes import LINK, lines, target
 
-
-def instruction_lines(file, text, rules):
-    rows = []
-    for number, line in enumerate(text.splitlines(), 1):
-        clean = line.strip().removeprefix('- ').strip()
-        location = f'{file}:{number}'
-        if len(clean) >= 25 and not clean.startswith(('#', '```', '|')):
-            rules.setdefault(clean, []).append(location)
-        targets = re.findall(r'\]\(([^)]+)\)', line)
-        for target in targets:
-            link = target.strip()
-            if (link[:1], link[-1:]) == ('<', '>'):
-                link = link[1:-1]
-            if re.match(r'[a-zA-Z]+:|#|/', link):
+    folder = file.parent
+    for n, line in lines(data):
+        loc = f"{file}:{n}"
+        rule = line.removeprefix("- ").strip()
+        if len(rule) >= 25 and not rule.startswith(("#", "|")):
+            locations.setdefault(rule, []).append(loc)
+        if folder == project:
+            continue
+        for m in LINK.finditer(line):
+            route = target(m[1])
+            if not route or Path(route).is_absolute() or ".." in Path(route).parts:
                 continue
-            destination = file.parent / unquote(link.split('#')[0])
-            if destination.exists():
+            if not guard(folder / route).exists():
+                rows.append(finding("Memory", "Missing route target", loc + " → " + m[1], loc))
+
+
+def _connectors(p, rows):
+    for file in dict.fromkeys([CONFIG / "config.toml", *(q / ".codex/config.toml" for q in roots(p))]):
+        if not file.exists():
+            continue
+        import tomllib
+
+        try:
+            servers = tomllib.loads(raw(file).decode()).get("mcp_servers", {})
+            check(isinstance(servers, dict))
+            for name, settings in servers.items():
+                state = _server_state(settings)
+                rows.append(
+                    finding(
+                        "Connectors", name, state + " • verify permissions and live availability", file
+                    )
+                )
+        except (ValueError, OSError, TypeError):
+            rows.append(
+                finding("Connectors", "Configuration unavailable", "Check format and access", file)
+            )
+
+
+def _folder_rules(folder, project, locations, rows):
+    for name in ("AGENTS.override.md", "AGENTS.md"):
+        file = folder / name
+        if not file.exists():
+            continue
+        try:
+            data = raw(file).decode("utf-8-sig")
+            if not data:
                 continue
             rows.append(
                 finding(
-                    'Memory',
-                    'Missing route target',
-                    f'{location} → {target}',
-                    location,
+                    "Memory",
+                    "Instruction file",
+                    "Check scope, conflicting rules and missing guidance.",
+                    file,
+                )
+            )
+            _inspect_rules(file, data, project, locations, rows)
+        except (OSError, ValueError):
+            rows.append(
+                finding("Memory", "Manual review", "Unable to inspect instructions safely.", file)
+            )
+        break
+
+
+def instruction_inventory(project, profile_state=False):
+    from routes import route_inventory
+
+    rows = route_inventory(project, finding, profile_state)
+    locations = {}
+
+    for folder in dict.fromkeys([CONFIG, *roots(project)]):
+        _folder_rules(folder, project, locations, rows)
+    for refs in locations.values():
+        if len(refs) > 1:
+            rows.append(
+                finding(
+                    "Memory",
+                    "Repeated instruction text",
+                    chr(10).join(refs) + " — check intent before consolidating.",
+                    refs[0],
                 )
             )
     return rows
 
 
-def instruction_inventory(project, profile_state=False):
-    rows, rules, inspected = [], {}, set()
-    folders = dict.fromkeys([CONFIG, *ancestry(project)])
-    for folder, name in product(folders, ['AGENTS.override.md', 'AGENTS.md']):
-        if folder in inspected:
-            continue
-        file = folder / name
-        with inventory_errors(rows, 'Memory', 'Manual review', file):
-            if not guarded(file).is_file() or not file.stat().st_size:
-                continue
-            text = read_bytes(file).decode('utf-8-sig')
-            rows.append(finding(
-                'Memory', 'Instruction file',
-                'Review scope, facts, conflicts, missing rules and top-folder coverage in Codex.', file))
-            rows.extend(instruction_lines(file, text, rules))
-        inspected.add(folder)
-    for locations in rules.values():
-        if len(locations) > 1:
-            rows.append(
-                finding('Memory', 'Repeated instruction text',
-                        '\n'.join(locations)+'\nRepetition alone proves no semantic conflict.', locations[0])
-            )
-    rows.extend(route_inventory(project, finding, profile_state=profile_state))
-    return rows
-
-
-def connector_inventory(project):
-    rows = []
-    paths = [CONFIG/'config.toml', *(p/'.codex/config.toml' for p in ancestry(project))]
-    for file in dict.fromkeys(paths):
-        servers = {}
-        with inventory_errors(rows, 'Connectors', 'Configuration requires review', file,
-                              detail='Inspect TOML/table types locally; source values omitted.'):
-            file = guarded(file)
-            if not file.is_file():
-                continue
-            configuration = tomllib.loads(read_bytes(file).decode())
-            value = configuration.get('mcp_servers', {})
-            require_equal(isinstance(value, dict), True, 'Expected server table')
-            servers = value
-        for name, item in servers.items():
-            state = 'Declared'
-            if not isinstance(item, dict):
-                state = 'Invalid server settings'
-            elif item.get('enabled') is False:
-                state = 'Disabled in configuration'
-            rows.append(finding('Connectors', str(name),
-                                state+'; live auth/use/permissions/tools/weight unknown. Commands and credentials omitted.', file))
-    return rows
+def scan_rows(p, run, profile):
+    rows, actions = skills(p, run)
+    rows.extend(instruction_inventory(p, profile))
+    _connectors(p, rows)
+    for area, gap in zip(
+        ["Interface", "Memory", "Skills", "Connectors", "Schedules"],
+        [
+            "Chat and pin history",
+            "Semantic conflicts",
+            "Actual use",
+            "Live permissions",
+            "Provider results",
+        ],
+    ):
+        rows.append(finding(area, "Coverage", "Verify separately — " + gap.lower() + ".", p))
+    return rows, actions

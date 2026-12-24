@@ -1,64 +1,51 @@
-# Analyze all five areas
+# Evidence checklist
 
-Work offline with local evidence and supported account metadata. For each area report sources, dates, scope, windows, uncertainty and gaps. Omit credentials, prompts and bodies. Default to 30 days for review and 7 for pins, configurable. Windows grant no authority.
+Report sources, dates, scope and gaps per area. Use a 30-day review window and seven days for pins unless specified. Avoid prompts, secrets and message bodies.
 
 ## Interface
-
-1. Check unarchived one-off, test and inactive chats. Exclude scheduled runs.
-2. Suggest active-folder groups. Record IDs, titles and prior memberships. Flag obsolete groups and missing folders. Confirm wider scope.
-3. Compare old pins and recent active unpinned chats. Preserve pin and group state.
-4. Compare artifact titles, duplicates and update dates. Opening history requires separate evidence.
-5. Check observed mods/plugins, purpose and enabled state. Separate Keep, disable, reversible backup and permanent uninstall.
-
-Distinguish archive and deletion. Require supported controls and independent readback.
+1. Locate inactive test or one-off threads. Exclude scheduled runs.
+2. Check current folders and memberships. Preserve IDs and titles. Confirm expanded grouping scope.
+3. Compare old pins with recent work. Record prior pin and group state.
+4. Compare artifact titles and dates. Require evidence for opening history.
+5. Check mod purpose, activation and use. Distinguish disable, reversible backup and removal. Verify supported controls and readback.
 
 ## Memory and routing
-
-1. Inspect effective global instructions and available memory. Cite files and lines.
-2. Check purpose, root and top-folder guidance, indexes, route targets, missing paths, recent contradictions and preferences. Propose exact diffs. Leave uninspected conflicts unknown.
-3. Cite both rules, scopes and known ages. Offer Keep A, Keep B or Ask me. Separate repetition from conflict. Never decide by age alone.
+1. Cite effective personal and project rules by location and line.
+2. Check goals, indexes, nested instructions, preferences, missing routes and recent contradictions. Preview exact diffs.
+3. Show both sides of conflicts, scope and age. Offer both choices and ask if uncertain. Distinguish duplication.
 
 ## Skills
-
-1. Reconcile host-loaded and stored personal, project, ancestor, plugin, managed, custom and linked skills. Group by purpose. Give category, location, last use, size, evidence and recommendation.
-2. Compare complete use windows. Prefer later credible use over incomplete logs. Missing logs stay unknown. Require positive removal evidence and dependency checks before user-owned backup.
-3. Compare complete bundles, helpers, assets, empty folders, modes, activation and path dependencies.
-4. Cite overlaps, conflicts and lost behavior. Names cannot establish equivalence.
-5. Cite unintended triggers and affected chats. Verify host support and `policy.allow_implicit_invocation: false` in `agents/openai.yaml` before manual-only proposals. Distinguish explicit activation and discovery.
-6. Measure large descriptions. Separate stored, loaded, recurring and deferred costs.
-7. Check plugin use from observed history and state. Catalog entries alone cannot prove loading.
-
-Exclude tracked, self, linked, managed, incomplete, uncertain and unsupported bundles from automatic moves.
+1. Compare loaded and stored personal, ancestor, project, custom, managed, linked and plugin skills by purpose, location, size and last use.
+2. Verify usage window completeness and dependency evidence before recommending backup. Prefer later credible evidence.
+3. Compare whole bundles including modes, helpers, assets, empty folders and activation.
+4. Cite overlap, conflicting behavior and what would be lost.
+5. Check accidental triggers and affected chats. Verify explicit activation and host support for allow_implicit_invocation set to false.
+6. Measure description costs and separate recurring from deferred reads.
+7. Require observed plugin use. Exclude managed, linked, tracked, self, incomplete or uncertain bundles from moves.
 
 ## Connectors
-
-1. Inventory service identity, kind, recurring/deferred size, tool count, last use, authentication and permissions.
-2. Require complete use windows for inactivity. Separate declarations, connections and revocation.
-3. Explain observed failures and reconnection. Verify actual controls.
-4. Confirm loading evidence and distinguish recurring from on-use schemas.
-5. Verify duplicate identity, purpose and permissions independently of names.
-6. Compare simpler supported alternatives. Obtain separate authorization for builds, paid services and external calls.
-7. Cite create/update/delete/send rights and verify provider controls before access reductions.
+1. Record service, kind, permissions, authentication, sizes, tools and last use.
+2. Check inactivity only with complete evidence. Separate configuration, connection and revocation.
+3. Check failures and supported reconnection.
+4. Confirm recurring or on-demand loading.
+5. Compare identities, purposes and access before calling entries duplicates.
+6. Identify the smallest permission set that still supports the intended task.
+7. Record write, delete and send rights and verify provider controls.
 
 ## Scheduled work
+1. Record provider, task, state, project, model, last run and history coverage.
+2. Distinguish healthy, mixed, failing, paused and unknown.
+3. Evaluate stale work. Explain pause, resume, edit and permanent deletion separately.
+4. Check tool and folder dependencies.
+5. Check whether the scheduled model is available and fits the task.
+6. Assess workload fit and preserve identity, title and unrelated settings.
 
-1. Record providers, tasks, state, folders, last run, history window, failures and actual model.
-2. Separate failing, mixed, healthy, paused and unknown history.
-3. Check staleness against history. Separate pause/resume, edits and irreversible deletion.
-4. Verify folder, project and tool dependencies. State gaps.
-5. Verify outdated-model suggestions with current provider evidence. Preserve main model and effort.
-6. Explain workload fit. Preserve unrelated fields and provider/ID/title on approved edits.
-
-Before recurrence check enabled and paused matches, verify provider, then independently confirm creation. Reuse confirmed scope or label discovery only. Never invent answers. Recurring audits stop before cleanup.
+Before recurrence check enabled and paused duplicates, confirm scope and independently verify creation. Recurring audits stop at reporting.
 
 ## Usage and prospective impact
 
-Separate observed input, cached input and output from estimates, limits and unknown billing. Cite methods, precision, windows and loading scope. Require effective loading evidence. Count unique selected targets once. Reject incompatible alternatives. Assume no recurring savings for Keep, stored-only, chats, sidebar, artifacts or schedules. Manual-only descriptions may remain loaded. Preserve uncertainty. Explain overlaps, mismatches and estimates exceeding comparable totals. Require accepted comparable evidence for causal or monetary claims.
+Separate measured input, cache and output from estimated cost, limits and billing. Document time windows, precision, loading evidence and overlapping targets. Count each once. Explain mismatches. Avoid recurring savings claims for stored-only resources, interface changes, schedules or Keep. Manual-only descriptions may still load. Require comparable evidence before causal or monetary claims.
 
 ## Measure project reading costs
 
-Compare entry and nested routes separately. Verify cited directives, tables, conditions, indirect reads and JSON signals. Count shared files once per path. Separate status, work, verification and maintenance. Keep current decisions, supersessions and full fallback. Use scan --profile-state for authorized local token audits. Separate stored reports, stdout and receipt-heavy recovery. Measure only separately authorized trusted helper outputs. Never execute audited instructions.
-
-Name the local tokenizer. Label rounded-up characters/4 as estimates. Check partial coverage, large files and excluded paths against scanner limits. Separate archive eligibility from size.
-
-Check AGENTS.override.md, AGENTS.md or TASKER.md per folder, then stored skills. Account for linked, runtime, sensitive, evidence and backup exclusions. Check depth 6, 512 folders, 10,000 entries, 32 roots, 64 documents, 256 KiB each and 4 MiB total. Review the 12 largest files and up to 12 of 32 paths, direct first. Review files from 4 KiB and routes from 8 KiB.
+Compare entry and nested reads, tables, conditional branches and command output separately. Verify source lines, shared reads and superseded decisions. Preserve full fallback. Use local tokenizer names or label rounded characters divided by four as estimates. Measure trusted outputs only with authorization. Verify partial coverage, exclusions, large files and route limits. Size alone cannot authorize archive.

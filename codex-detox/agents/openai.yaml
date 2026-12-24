@@ -1,5 +1,5 @@
 interface:
-  display_name: "Codex Detox"
-  short_description: "Review Codex setup with local evidence and recoverable choices"
+  display_name: Codex Detox
+  short_description: Audit a project and review reversible changes
 policy:
   allow_implicit_invocation: false

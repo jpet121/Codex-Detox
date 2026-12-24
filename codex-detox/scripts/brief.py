@@ -1,64 +1,38 @@
-"""Read-only navigation. Never produce a selection or confirmation here."""
-import json
-import re
-from collections import Counter
-from pathlib import Path
-
-from core import digest, load, require_equal, run_path
-
-
-TOTAL = re.compile(r'~([0-9]+) tokens including ancestors\.')
-
-
-def route_text(row, number, seen):
-    detail = row['detail']
-    if row['origin'] != 'local' or row['area'] != 'Memory':
-        return detail
-    if row['title'] == 'Conditional reading paths':
-        key = TOTAL.sub('~N tokens including ancestors.', detail)
-        totals = TOTAL.findall(detail)
-        if key in seen and totals:
-            return f"Same paths as #{seen[key]}. Estimates in order including this base: {', '.join(totals)}."
-        seen[key] = number
-    if row['title'] == 'Nested instruction reading cost' or row['title'] == 'Instruction reading cost':
-        lines = detail.splitlines()
-        compact = []
-        for i, line in enumerate(lines, 1):
-            key = ('base', line)
-            if key in seen:
-                compact.append(f'See {seen[key]}')
-            else:
-                seen[key] = f'#{number} line {i}'
-                compact.append(line)
-        return '\n'.join(compact)
-    return detail
+from core import check, digest, json, load, re, run_path
 
 
 def findings(run, index=False, id=None, revision=None):
-    folder = run_path(run)
-    report = load(folder/'findings.json')
-    rows = report['items']
-    require_equal(report['revision'], digest(rows), 'Inconsistent findings revision')
-    if revision is not None:
-        require_equal(revision, report['revision'], 'Stale findings revision')
+    data = load(run_path(run) / "findings.json")
+    rows = data["items"]
+    check(digest(rows) == data["revision"] and revision in (None, data["revision"]))
     if id is not None:
-        if index or not revision or len(id) < 8:
-            raise ValueError('Expand with --revision and at least eight ID characters without --index')
-        matches = [row for row in rows if row['id'].startswith(id)]
-        require_equal(len(matches), 1, 'Unknown or ambiguous finding ID')
-        print(json.dumps(matches[0], ensure_ascii=False, indent=2))
+        matches = [x for x in rows if x["id"].startswith(id)]
+        check(
+            not index and revision and len(id) >= 8 and len(matches) == 1,
+            "Supply a unique ID and current revision",
+        )
+        print(json.dumps(matches[0], ensure_ascii=False))
         return
-    project = Path(load(folder/'run.json')['project'])
-    counts = Counter(row['id'][:8] for row in rows)
-    print('Read only. No approval. Expand for full provenance. Revision', report['revision'])
+    print("Read only. Revision", data["revision"])
+    from collections import Counter
+
+    counts = Counter(x["id"][:8] for x in rows)
     seen = {}
-    for number, row in enumerate(rows, 1):
-        prefix = row['id'][:8]
-        label = prefix if counts[prefix] == 1 else row['id']
-        source = Path(row['source'])
-        location = source.relative_to(project) if source.is_relative_to(project) else row['source']
-        print(f"{number}. {label} {row['area']} | {row['title']} | {location}")
-        if not index:
-            if row['origin'] != 'local':
-                print(row['origin'], row['observed_at'], row['coverage'])
-            print(route_text(row, number, seen))
+    for n, x in enumerate(rows, 1):
+        print(
+            n, x["id"][:8] if counts[x["id"][:8]] == 1 else x["id"], x["area"], x["title"], x["source"]
+        )
+        if index:
+            continue
+        detail = x["detail"]
+        if x["title"] == "Conditional reading paths" and x.get("origin") == "local":
+            key = re.sub(r"~\d+ tokens including ancestors", "~N tokens including ancestors", detail)
+            if key in seen:
+                detail = (
+                    "Same paths as #" + str(seen[key]) + " " + ", ".join(re.findall(r"~\d+", detail))
+                )
+            else:
+                seen[key] = n
+        if x.get("origin") != "local":
+            print(x["origin"], x["observed_at"], x["coverage"])
+        print(detail)

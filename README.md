@@ -1,75 +1,31 @@
 # Codex Detox
 
-Audit Codex instructions and linked guides to find what consumes context before you change project files.
+Find duplicate skills, broken links and costly instruction paths in a Codex project. Review the findings in a private HTML report before changing anything.
 
-**Who it helps**
+## Run a read-only audit
 
-Teams that maintain coding agent instructions.
+Use Python 3.11 or later and Git. Download the [latest release](https://github.com/jpet121/Codex-Detox/releases/latest) and open the `codex-detox` folder.
 
-## Why it matters
-
-Nested folders can add instructions that are easy to overlook.
-
-The report highlights costly reads so you can decide what to shorten.
-
-## Quick start
-
-Open this folder in Codex. Replace the project path in this read-only request.
-
-> Read TASKER.md. Audit my project at `<full project path>` with Codex Detox. Audit and report only.
-
-![Follow the folder workflow](images/workflow.svg)
-
-Follow the [eight steps](codex-detox/START_HERE.md) to review all five areas. Review the findings before approving changes.
-The scan reports [instruction reading costs](codex-detox/references/analysis.md#measure-project-reading-costs)
-for the project and nested folders. It highlights large linked guides and decision logs,
-estimates tokens offline and reports conditional paths separately. Command output stays outside the estimates.
-
-Choose actions in chat or the optional private report; include every comment, even unchecked findings.
-Preview and approve an exact plan separately; preserve backups and inspect receipts after interruption.
-
-Use this folder directly, or follow [safe skill installation](codex-detox/references/commands.md#install-the-personal-skill).
-Use Python 3.11+, a browser and Git for automatic ownership checks.
-Use Python's standard library; require no server, daemon, subscription or Token Mods.
-Keep private runs under `$CODEX_HOME/detox-runs`, normally `~/.codex/detox-runs`, outside audited projects.
-Use local evidence offline; verify account operations through supported controls and fresh provider readback.
-
-For changes or recovery, use [review](codex-detox/references/review.md),
-[commands](codex-detox/references/commands.md) and [control boundaries](codex-detox/references/support.md).
-See [provenance](PROVENANCE.md) for source history.
-
-```text
-python -B codex-detox/scripts/demo.py
-```
-
-From the kit directory, use `python -B scripts/detox.py findings --run <run>` for read-only triage.
-Add `--index` for titles and sources or `--id <unique-prefix> --revision <revision>` for a complete row.
-Use `status --run <run> --summary` for orientation only. Always read full status, evidence and comments before recovery or approval.
-See [diagnostics](codex-detox/references/diagnostics.md) for specialized measurements.
-
-The scanner follows Read and Follow columns in stage tables and separates maintenance, recovery and debugging sections from routine reads.
-It skips stored runs identified by `runs/<id>/.run.json` and `state.json`, reporting aggregate sizes without reading those files.
-It inspects up to 32 Python CLI candidates (128 KiB each, 512 KiB total) for JSON print calls with possible state, receipt or history inputs.
-These findings are prompts to benchmark trusted examples. They cannot prove what runs or how many tokens a command emits.
-
-The scanner recognizes mandatory phrases such as “Follow every” and “You must read”.
-It checks later sentences, simple wrapped instructions and conditions such as “For screens, read UI.md”.
-Each branch includes the routine files, its ancestors and required dependencies once. Compare branches separately.
-Check the cited lines for ambiguous conditions, indirect routes and actual use. The scanner never executes instructions.
-
-## Measure tool responses
-
-The scan identifies bundled SKILL.md files, plugin manifests and possible sources of extra context.
-It checks the first 32 Python modules by name at the root of each discovered hook or MCP plugin
-within bounded reads. It never runs the plugin. Findings about hook text, duplicate fields,
-session queries and JSON formatting require review. Alternate paths can coexist for compatibility.
-
-Compare two saved UTF-8 results for the same task with the following command.
+Replace the example path with the absolute path to your project.
 
 ```sh
-python -B codex-detox/scripts/benchmark.py before.txt after.txt
+python -B scripts/detox.py scan --project "/absolute/path/to/project"
 ```
 
-Add `--exact` for local tiktoken counts with a previously cached o200k_base vocabulary.
-The default rounds characters divided by four up. Both modes return counts without sample text.
-Use ordinary files up to 4 MiB each. Verify evidence and scope separately before reporting savings.
+Open the printed path in your browser. The scan writes its report under `CODEX_HOME/detox-runs`, outside the project. Keep that folder private.
+
+The scanner reads project and personal configuration. It checks linked guides, compares complete skill bundles and estimates reading costs. It cannot establish live account permissions or usage from local files.
+
+## Review a change
+
+1. Filter the report by area or folder. Nothing starts selected.
+2. Export a review. It includes comments on unchecked items.
+3. Preview the exact changes and recovery locations before approving them. Undo requires separate approval.
+
+**Upgrading from v1?** Finish or undo existing plans with the version that created them. Version 2 uses a new mixed-plan format. Keep the previous kit, receipts and recovery files.
+
+[Use with Codex](codex-detox/START_HERE.md) · [Commands and recovery](codex-detox/references/commands.md) · [Reading cost diagnostics](codex-detox/references/diagnostics.md)
+
+## Try a disposable example
+
+From the same folder, run `python -B scripts/demo.py`. It creates two sample skills, archives one and verifies its restoration. Use a temporary directory outside Git.

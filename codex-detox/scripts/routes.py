@@ -1,480 +1,418 @@
-"""Bounded offline estimates for explicit local reading instructions."""
-from collections import deque
-from itertools import islice
-from pathlib import Path
+"""Construct a bounded graph of required and conditional reads."""
+
+from collections import Counter
 from urllib.parse import unquote
-import os
-import re
 
-from core import guarded, read_bytes
-from plugin_audit import plugin_findings
-from output_audit import ordinary, cli_findings, run_finding, saved_run, state_profile
+from core import Path, guard, json, os, raw, re, stat
 
-SKIP = {'.git', '.hg', '.svn', '.venv', 'venv', '.runtime', 'node_modules',
-        '__pycache__', '.cache', '.codex', '.aws', '.ssh', '.gnupg', 'vendor'}
-MAX_FILES = 64
-MAX_DIRS = 512
-MAX_DEPTH = 6
-MAX_BYTES = 262144
-MAX_ENTRIES = 10000
-READ = re.compile(
-    r'^\s*(?:(?:[-*+]|\d+[.)])\s+)?'
-    r'(?:(?:you must|must|always|you are required to)\s+)?'
-    r'(?:(?:read|load|review|consult|open|follow|adhere to|refer to)\s+|required reading:\s*)',
-    re.I,
-)
-REF = re.compile(r'\[[^\]]*\]\(\s*<?([^)>]+?\.md)(?:#[^)>]*)?>?\s*\)|'
-                 r'`([^`]+?\.md)`|(?<![\w:/<>.-])([.\w/-]+\.md)\b', re.I)
-CONDITION = re.compile(
-    r'\b(?:if|when|unless|only for|before (?:engineering|maintenance|modifying|changing|'
-    r'editing|starting another|applying|undo|recovery)|on demand|as needed|as applicable|'
-    r'for (?:an? )?(?:existing|recovery|installation|undo|maintenance|resum(?:e|ing)))\b', re.I,
-)
+LINK = re.compile(r"\[[^]]*\]\(([^)]*)\)")
+REF = re.compile(LINK.pattern + r"|(?<![\w:])([.\w/%-]+\.md)\b", re.I)
+IGNORE = {
+    ".git",
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".runtime",
+    ".venv",
+    "node_modules",
+    "__pycache__",
+    ".cache",
+    "dist",
+    "build-cache",
+}
 
 
-# Treat uncertain branches as candidates, never as routine dependencies.
-VERB = re.compile(r'\b(?:read|load|review|consult|open|follow|use|see|check|refer to|adhere to)\s+', re.I)
-PREFIX = re.compile(r'^(?:if|when|unless|for|before|after|on|during|once|while|only)\b', re.I)
-LIMITED = re.compile(r'\b(?:only when|only if|only for|as required|where applicable|'
-                     r'optionally|for (?:human controls|maintained files|historical builds|specialized|selected|software|UI|screens|deployments?|observed defects|quality commands|maintenance))\b', re.I)
-PURPOSE = re.compile(
-    r'^\s+for (?:human prompts|(?:actual |supported |concrete )?defects|independent review|'
-    r'source amendments|fresh interpretation|final step \d+|maintained routes)\b', re.I)
-INDIRECT = re.compile(r"\b(?:(?:job|run)[’']s|supplied|before|after|selected|generated|applicable|relevant|their|its)\s+$", re.I)
+def target(s):
+    s = s.strip()
+    if s.startswith("<") and s.endswith(">"):
+        s = s[1:-1]
+    if re.match(r"^(?:[a-z]+:|//|#)", s, re.I):
+        return ""
+    return unquote(s.split("#")[0])
 
 
-# Section scope survives nested headings, but ends at the next peer heading.
-OPTIONAL = re.compile(
-    r'^(?:\d+[.)]\s*)?(?:if|when|optional|conditional|debug|troubleshoot\w*|recover\w*|save and recover|recovery|lessons?|'
-    r'maintain\w*|maintenance|install\w*|deploy\w*|archive|learn only|record and apply decisions|for (?:review|debug|maintenance))\b', re.I)
-MIXED = re.compile(r'(?:\band|\bor|,)\s+(?:maintain\w*|maintenance|recover\w*|archive\w*|verify|deploy\w*)\b', re.I)
-SPECIAL_READ = re.compile(r'\b(?:maintenance|maintained files|file map|recovery|historical|build[ _-]verification|archives?)\b', re.I)
-READ_COLUMN = re.compile(r'(?:read|follow|consult|load|required reading|guide|instructions?)', re.I)
-
-
-def table_cells(line):
-    return [cell.strip().strip('*_ ') for cell in re.split(r'(?<!\\)\|', line.strip('|'))]
-
-
-def prose(text, outputs=None):
-    """Attach scope to ordinary lines. Only inspect routing columns of Markdown tables."""
+def lines(text):
     fence = None
-    headings = {}
-    header = columns = None
-    output_columns = []
-    for number, raw in enumerate(text.splitlines(), 1):
-        line = raw.strip()
-        marker = line[:3]
-        if marker in ('~~~', '```'):
+    prior = None
+    for n, s in enumerate(text.splitlines(), 1):
+        s = s.strip()
+        if s.startswith(("~~~", "\x60\x60\x60")):
             if not fence:
-                fence = marker
-            elif marker == fence:
+                fence = s[:3]
+            elif fence == s[:3]:
                 fence = None
-            header = columns = None
-            yield number, '', False
             continue
-        if fence or len(raw) > 2048:
+        if fence:
             continue
-        heading = re.match(r'^(#{1,6})\s+(.+)', line)
+        if prior:
+            n, s = prior[0], prior[1] + " " + s
+            prior = None
+        if re.search(r"\b(read|consult|follow|load)$", s, re.I) and "|" not in s:
+            prior = n, s
+            continue
+        yield n, s
+
+
+def _sentences(n, s, sections):
+    for sentence in re.split(r"(?<=[.!?;])\s+", s):
+        lower = sentence.lower()
+        if not re.search(
+            r"\b(read|reading|consult|use|follow|review|refer to|adhere to|load)\b", lower
+        ):
+            continue
+        if re.search(r"\b(never|do not|selected run|exit code)\b", lower):
+            continue
+        if " through " in lower and lower.startswith("use "):
+            continue
+        refs = list(REF.finditer(sentence))
+        for i, m in enumerate(refs):
+            name = target(m[1] or m[2])
+            if not name:
+                continue
+            context = (
+                lower[: refs[0].start()]
+                + " "
+                + lower[m.end() : refs[i + 1].start() if i + 1 < len(refs) else None]
+            )
+            optional = (
+                "file map" in m[0].lower()
+                or any(sections.values())
+                or re.search(
+                    r"\b(if|when|applicable|only|as needed|for recovery|before applying|engineering changes|independent review|historical pointers|for human|for supported|file map|maintenance)\b|^for ",
+                    context,
+                )
+            )
+            yield n, name, "branch" if optional else "base", bool(m[1])
+
+
+def _count_fields(p, counts):
+    for k, v in json.loads(raw(p)).items():
+        counts[
+            k if k in ("snapshot", "history", "decisions", "actions", "outputs", "inputs") else "other"
+        ] += len(json.dumps(v, ensure_ascii=False, separators=(",", ":")).encode())
+
+
+def _table_refs(n, cells, table):
+    for i, k in table.items():
+        if i >= len(cells):
+            continue
+        for m in REF.finditer(cells[i]):
+            if name := target(m[1] or m[2]):
+                yield n, name, k, bool(m[1])
+
+
+def _state_sizes(states, profile_state, emit, partial):
+    if not states:
+        return
+    emit("Saved state", str(sum(p.stat().st_size for p in states)) + " bytes")
+    if not profile_state:
+        return
+    used = ok = 0
+    counts = Counter()
+    for p in sorted(states, key=lambda x: -x.stat().st_size)[:32]:
+        try:
+            size = p.stat().st_size
+            if used + size > 4194304:
+                break
+            used += size
+            _count_fields(p, counts)
+            ok += 1
+        except (OSError, ValueError, AttributeError):
+            pass
+    if ok < len(states):
+        partial("state profile skipped some records")
+    emit(
+        "Saved state field sizes",
+        f"{ok}/{len(states)} managed states\n"
+        + "\n".join(f"{k} — {v} bytes" for k, v in counts.items()),
+    )
+
+
+def _entries(root, files, emit, partial):
+    entries = []
+    plugins = []
+    python = []
+    for p in sorted(files):
+        if p.name == "SKILL.md" and p.parent != root:
+            emit("Nested skill", f"{p.stat().st_size} bytes", p)
+        if p.name == "plugin.json" and p.parent.name == ".codex-plugin":
+            plugins.append(p.parent.parent)
+            emit("Plugin manifest", "Review declared components and activation separately.", p)
+        if p.suffix == ".py" and not p.name.startswith("test_"):
+            python.append(p)
+        if p.name in ["AGENTS.override.md", "AGENTS.md", "TASKER.md"]:
+            choices = [p.parent / x for x in ("AGENTS.override.md", "AGENTS.md", "TASKER.md")]
+            if p == next(x for x in choices if x in files):
+                entries.append(p)
+    if python:
+        from signals import analyze
+
+        analyze(python, plugins, emit, partial)
+    return entries
+
+
+def _ordinary(p):
+    try:
+        st = p.lstat()
+        return stat.S_ISREG(st.st_mode) and st.st_nlink == 1
+    except OSError:
+        return False
+
+
+def _skip(p, jobs, ignored):
+    if (
+        p.name.startswith((".detox-recovery-", ".codex-detox-recovery-", ".codex-detox-backups"))
+        or p.name in IGNORE
+        or p.is_symlink()
+        or getattr(p, "is_junction", lambda: False)()
+    ):
+        return True
+    for job in jobs:
+        if p.is_relative_to(job):
+            parts = p.relative_to(job).parts
+            if (
+                len(parts) == 1
+                and p.name in ("History", "Inputs", "Evidence")
+                or len(parts) == 3
+                and parts[0] == "Review"
+                and p.name == "context"
+            ):
+                ignored[p.name] += 1
+                return True
+    return False
+
+
+def _columns(cells):
+    table = {
+        i: ("out" if re.search("result|output|produce|save", x, re.I) else "branch")
+        for i, x in enumerate(cells)
+        if re.search("read|follow|consult|result|output|produce|save", x, re.I)
+    }
+    return table
+
+
+def _discover(root, partial):
+    files = set()
+    states = []
+    jobs = []
+    ignored = Counter()
+
+    for directory, dirs, names in os.walk(root, onerror=lambda e: partial("Directory access limited")):
+        q = Path(directory)
+        if len(files) > 10000:
+            partial("File count limit")
+            break
+        if len(q.relative_to(root).parts) >= 6:
+            dirs.clear()
+            partial("Depth limit")
+        if q != root and _ordinary(q / ".run.json"):
+            if _ordinary(q / "state.json"):
+                states.append(q / "state.json")
+            dirs.clear()
+            continue
+        if q.parent.name == "Jobs" and all(_ordinary(q / f) for f in ["WORK.md", "decision.md"]):
+            jobs.append(q)
+        dirs[:] = sorted(p for p in dirs if not _skip(q / p, jobs, ignored))
+        files.update(filter(_ordinary, (q / name for name in names)))
+    return files, states, jobs, ignored
+
+
+def _job_sizes(jobs, ignored, emit):
+    if jobs:
+        emit(
+            "Job checkpoints",
+            f"{len(jobs)} jobs. Excluded {ignored['History']} History folders and {sum(ignored.values()) - ignored['History']} input or evidence folders. "
+            + str(sum((j / f).stat().st_size for j in jobs for f in ["WORK.md", "decision.md"]))
+            + " bytes of job records.",
+        )
+
+
+def _links(p, text, root, files, history, emit):
+    for n, s in lines(text):
+        for m in LINK.finditer(s):
+            name = target(m[1])
+            if not name:
+                continue
+            q = Path(os.path.abspath(p.parent / name))
+            if not q.is_relative_to(root):
+                if "runs/" in name:
+                    history.append(f"{p.relative_to(root)}:{n}")
+            elif (
+                q not in files
+                and not IGNORE.intersection(q.relative_to(root).parts)
+                and not any(x.is_symlink() for x in q.parents)
+                and not q.exists()
+            ):
+                loc = f"{p}:{n}"
+                emit("Missing route target", loc + " → " + m[1], loc)
+
+
+def _branches(entry, branches, seen, walk, read, relative, emit, partial):
+    queue = [(q, v, c, seen) for q, v, c in branches]
+    costs = []
+    nested = []
+    while queue:
+        q, v, c, prior = queue.pop(0)
+        if q in prior:
+            continue
+        if len(costs) >= 32:
+            partial("conditional route limit")
+            break
+        path = c + [relative(q)]
+        visited = prior.copy()
+        more = walk(q, visited, path)
+        n = sum(read(x)[1] for x in visited)
+        costs.append((n, " → ".join(path) + f" via {v} ~{(n + 3) // 4} tokens including ancestors."))
+        if c:
+            nested.append(v)
+        queue.extend((x, y, z, visited) for x, y, z in more)
+    if costs:
+        emit(
+            "Conditional reading paths",
+            ("Showing 12 largest\n" if len(costs) > 12 else "")
+            + "\n".join(s for _, s in sorted(costs, reverse=True)[:12]),
+            entry,
+        )
+    if nested:
+        emit("Nested conditional reads", "\n".join(nested), entry)
+
+
+def _cost(entry, root, seen, read, relative, emit):
+    total = sum(read(x)[0] for x in seen)
+    chars = sum(read(x)[1] for x in seen)
+    detail = [
+        f"{len(seen)} unique files, {total} bytes, {chars} characters, ~{(chars + 3) // 4} tokens. Command output excluded."
+    ]
+    if total >= 8192:
+        detail.append("Review large required reads.")
+    for file, via in seen.items():
+        detail.append(f"{relative(file)} — {read(file)[0]} bytes" + (" via " + via if via else ""))
+    emit(
+        "Instruction reading cost" if entry.parent == root else "Nested instruction reading cost",
+        "\n".join(detail),
+        entry,
+    )
+
+
+def edges(text):
+    sections = {}
+    table = {}
+    for n, s in lines(text):
+        heading = re.match(r"^(#+)\s+(.+)", s)
         if heading:
-            level = len(heading[1])
-            headings = {k:v for k,v in headings.items() if k < level}
-            headings[level] = (bool(OPTIONAL.match(heading[2])), bool(MIXED.search(heading[2])))
-            line = ''
-        if '|' in line:
-            cells = table_cells(line)
-            if header and len(header) == len(cells) and all(re.fullmatch(r':?-+:?', c) for c in cells):
-                columns = [i for i,c in enumerate(header) if READ_COLUMN.fullmatch(c)]
-                output_columns = [i for i,c in enumerate(header)
-                                  if re.match(r'^(?:save under|outputs?|results?|deliverables?)\b', c, re.I)]
-                continue
-            if columns is not None:
-                if outputs is not None and columns:
-                    for i in output_columns:
-                        if i < len(cells) and len(outputs) < 128:
-                            outputs.update(re.findall(r'(?<![\w/.-])[\w-]+\.md\b', cells[i], re.I))
-                for i in columns:
-                    if i < len(cells) and '.md' in cells[i].lower():
-                        yield number, 'Read ' + cells[i], True
-                continue
-            header = cells
-        else:
-            header = columns = None
-        # Mixed sections can contain mandatory reads alongside occasional ones.
-        scoped = any(optional for optional, _ in headings.values())
-        mixed = any(flag for _, flag in headings.values())
-        yield number, line, scoped or ('mixed' if mixed else False)
-
-
-def sentences(text, outputs=None):
-    """Split prose outside fences, retaining the first line of simple wrapped commands."""
-    pending = None
-    for number, line, scoped in prose(text, outputs):
-        if pending and (pending[0]+1 != number or pending[2] != scoped):
-            pending = None
-        if not line:
-            pending = None
+            depth = len(heading[1])
+            sections = {k: v for k, v in sections.items() if k < depth}
+            sections[depth] = bool(
+                re.match("debug|maintain|recover|troubleshoot|optional", heading[2], re.I)
+            )
             continue
-        if pending:
-            start, previous, _ = pending
-            pending = None
-            if not re.match(r'^\s*(?:#|[-*+] |\d+[.)] )', line):
-                line = previous + ' ' + line.strip()
-                number = start
-        line = re.sub(r'^\s*(?:(?:[-*+]|\d+[.)])\s+)?', '', line)
-        for part in re.split(r'[.!?](?:\s+|$)|;\s*', line):
-            if part:
-                yield number, part.strip(), scoped
-        if len(line) <= 1024 and re.search(r'(?:,|\b(?:read|load|follow|consult|review|use))$', line, re.I):
-            pending = number, line, scoped
-
-
-def references(text, outputs=None):
-    """Yield line, relative path and conditional flag without disclosing source prose."""
-    for number, sentence, scoped in sentences(text, outputs):
-        if '.md' not in sentence.lower():
+        if "|" in s:
+            cells = [x.strip() for x in s.strip("|").split("|")]
+            if any(x.lower() in ("read", "follow", "consult") for x in cells):
+                table = _columns(cells)
+            else:
+                yield from _table_refs(n, cells, table)
             continue
-        if re.search(r"\b(?:never|avoid|do not|don't|must not|skip)\b", REF.sub(' ', sentence), re.I):
-            continue
-        # Keep a leading condition attached to its verb. Split independent instructions.
-        if READ.match(sentence) or re.match(r'use ', sentence, re.I):
-            clauses = re.split(r',\s+(?=(?:read|use|follow|consult|review)\s+)', sentence, flags=re.I)
-        else:
-            clauses = [sentence]
-        for clause in clauses:
-            for origin, path, conditional in clause_refs(number, clause):
-                special = scoped == 'mixed' and bool(SPECIAL_READ.search(clause))
-                yield origin, path, conditional or scoped is True or special
-
-
-def clause_refs(number, clause):
-    command = READ.match(clause) or re.match(r'(?:use|see)\s+', clause, re.I)
-    prefixed = PREFIX.match(clause)
-    if not command and prefixed:
-        command = VERB.search(clause)
-    if not command:
-        return
-    body = clause[command.end():]
-    # Indirect routing belongs to the intermediary guide. Avoid promoting its dependencies.
-    if re.search(r'\bthrough\s+\S+\.md\b', body, re.I):
-        return
-    if re.match(r'(?:applicable|relevant|this guide|its|their|the resulting|the generated)\b', body, re.I):
-        return
-    if re.match(r'use ', clause, re.I) and not REF.match(body):
-        return
-    plain = REF.sub(' ', clause)
-    conditional = bool(prefixed or CONDITION.search(plain) or LIMITED.search(plain)
-                       or re.match(r'see\s', clause, re.I))
-    for match in REF.finditer(body):
-        before = body[:match.start()]
-        if INDIRECT.search(before) or re.search(r'\b(?:write|record|save|create|generate|update)\b', before, re.I):
-            continue
-        value = unquote(next(v for v in match.groups() if v)).strip()
-        if value.lower().endswith('.md') and ':' not in value and not value.startswith(('/', '~', '\\')):
-            yield number, value, conditional or bool(PURPOSE.match(body[match.end():]))
+        table = {}
+        yield from _sentences(n, s, sections)
 
 
 def directives(text):
-    for number, value, conditional in references(text):
-        if not conditional:
-            yield number, value
-
-
-def job_records(folder):
-    """Only a marked job can classify its own History subtree as evidence."""
-    if folder.parent.name.casefold() != 'jobs':
-        return None
-    work, ledger = folder/'WORK.md', folder/'decision.md'
-    if ordinary(work) and ordinary(ledger):
-        return work.stat().st_size, ledger.stat().st_size
-    return None
-
-
-def evidence_path(project, path):
-    """Recognize only known evidence locations below a marked Markdown job."""
-    parts = path.relative_to(project).parts
-    for i, name in enumerate(parts):
-        scope = name.casefold()
-        snapshot = scope == 'review' and len(parts) >= i+3 and parts[i+2].casefold() == 'context'
-        if scope in ('history', 'evidence', 'inputs') or snapshot:
-            job = project.joinpath(*parts[:i])
-            if job_records(job):
-                return job.joinpath(*parts[i:i+(3 if snapshot else 1)])
-    return None
-
-
-def discover(project, problems, sources, states, jobs, skipped):
-    queue = deque([(project, 0)])
-    count = 0
-    for _ in range(MAX_DIRS):
-        if not queue:
-            return
-        folder, depth = queue.popleft()
-        try:
-            if saved_run(folder, project):
-                states[folder/'state.json'] = (folder/'state.json').stat().st_size
-                continue
-            records = job_records(folder)
-            if records:
-                jobs[folder] = records
-            with os.scandir(guarded(folder)) as entries:
-                names = sorted(e.name for e in islice(entries, MAX_ENTRIES-count+1))
-            count += len(names)
-            if count > MAX_ENTRIES:
-                problems.add('entry limit')
-                return
-            for name in ('AGENTS.override.md', 'AGENTS.md', 'TASKER.md'):
-                if name in names:
-                    path = guarded(folder/name)
-                    if path.is_file() and path.stat().st_size:
-                        yield path
-                        break
-            for name in names:
-                if name.lower() in SKIP or name.startswith('.codex-detox-'):
-                    continue
-                path = folder/name
-                if (name.endswith('.py') and not name.startswith('test_')
-                        and (folder == project or folder.name in ('scripts', 'cli', 'bin') or name in ('cli.py', '__main__.py'))):
-                    if len(sources) < 32:
-                        sources.append(path)
-                    else:
-                        problems.add('CLI source count limit')
-                if name == 'SKILL.md' and path.parent.parent != project/'.agents/skills':
-                    if guarded(path).is_file():
-                        yield path
-                if name == 'plugin.json' and folder.name == '.codex-plugin' and guarded(path).is_file():
-                    yield path
-                if path.is_symlink():
-                    continue
-                if guarded(path).is_dir():
-                    evidence = evidence_path(project, path)
-                    if evidence:
-                        skipped.add(evidence)
-                        continue
-                    if depth < MAX_DEPTH:
-                        queue.append((path, depth+1))
-                    else:
-                        problems.add('depth limit')
-        except (OSError, ValueError):
-            problems.add('inaccessible or linked path')
-    if queue:
-        problems.add('directory limit')
+    for n, name, k, _ in edges(text):
+        if k == "base":
+            yield n, name
 
 
 def route_inventory(project, finding, profile_state=False):
-    rows, problems, cache = [], set(), {}
-    budget = 4 * 1024 * 1024
-    historical_links = set()
-    rooted = set()
-    generated, ambiguous, skipped = set(), set(), set()
-    jobs = {}
-    declared = set()
-    indirect = set()
+    root = guard(project)
+    rows = []
+    issues = set()
+    history = []
 
-    def inspect(path):
-        nonlocal budget
-        if path in cache:
-            return cache[path]
-        if len(cache) >= MAX_FILES or budget <= 0:
-            problems.add('document budget')
-            return None
-        cache[path] = None
+    def emit(title, detail, p=root):
+        rows.append(finding("Memory", title, detail, p))
+
+    partial = issues.add
+    files, states, jobs, ignored = _discover(root, partial)
+    _job_sizes(jobs, ignored, emit)
+    _state_sizes(states, profile_state, emit, partial)
+    entries = _entries(root, files, emit, partial)
+    cache = {}
+    outputs = set()
+    generated = set()
+
+    def relative(p):
+        return str(p.relative_to(root))
+
+    def read(p):
+        if p in cache:
+            return cache[p]
         try:
-            if not guarded(path).is_file() or path.stat().st_nlink != 1:
+            if len(cache) >= 64 or sum(x[0] for x in cache.values()) + p.stat().st_size > 4194304:
                 raise ValueError()
-            data = read_bytes(path, min(MAX_BYTES, budget))
-            budget -= len(data)
-            text = data.decode('utf-8-sig')
-            # Explicit Markdown links always retain document-relative semantics.
-            plain_refs, linked_refs = set(), set()
-            root_map = path.name.lower() == 'files.md' or re.search(
-                r'(?im)^paths (?:are relative to|start at) (?:the )?(?:project|tasker) root\b', text)
-            # Check links on any prose line, including wrapped lists with no reading verb.
-            # Never open the destination or include external names in findings.
-            for line, content, _ in prose(text):
-                for ref in REF.finditer(content):
-                    if not ref[1]:
-                        if root_map:
-                            plain_refs.add((line, ref[2] or ref[3]))
-                        continue
-                    linked_refs.add((line, unquote(ref[1])))
-                    target = unquote(ref[1]).replace(chr(92), '/')
-                    if '://' in target or not re.search(r'(?:^|/)(?:runs?|history|archives?|snapshots?)/', target, re.I):
-                        continue
-                    dest = Path(os.path.abspath(path.parent/target))
-                    if not dest.is_relative_to(project):
-                        historical_links.add((path, line))
-            outputs = set()
-            refs = list(islice(references(text, outputs), 129))
-            if path.parent == project:
-                declared.update(outputs)
-            rooted.update((path, line, target) for line, target, _ in refs
-                          if (line, target) in plain_refs - linked_refs)
-            cache[path] = (len(data), len(text), refs,
-                           bool(re.search(r'(?im)^\s*(?:always |must )?run\s+', text)))
+            b = raw(p, 262144)
+            text = b.decode("utf8")
+            links = list(edges(text))
+            cache[p] = (len(b), len(text), links)
+            outputs.update(Path(name).name for _, name, k, _ in links if k == "out")
+            _links(p, text, root, files, history, emit)
         except (OSError, ValueError):
-            problems.add('missing, linked, unreadable or oversized document')
-        return cache[path]
+            partial("File size, encoding or reading limit")
+            cache[p] = (0, 0, [])
+        return cache[p]
 
-    sources, states = [], {}
-    for index, root in enumerate(discover(project, problems, sources, states, jobs, skipped)):
-        if index >= 32:
-            problems.add('entry point limit')
-            break
-        if root.name == 'SKILL.md':
-            item = inspect(root)
-            if item:
-                size, chars = item[:2]
-                detail = (f'{size} bytes, {chars} characters, ~{(chars+3)//4} tokens (characters / 4). '
-                          'Stored skill only. Check activation, related help and overlapping instructions. No automatic moves.')
-                rows.append(finding('Skills', 'Nested skill', detail, root))
-            continue
-        if root.name == 'plugin.json':
-            rows.extend(plugin_findings(root, project, finding, problems))
-            continue
-        # Finish the routine closure first. Branches inherit ancestors but never siblings.
-        def expand(first, inherited):
-            seen, queue, entries, options = set(inherited), deque([first]), [], []
-            dynamic = False
-            while queue:
-                path, source = queue.popleft()
-                if path in seen:
-                    continue
-                seen.add(path)
-                item = inspect(path)
-                if not item:
-                    continue
-                size, chars, refs, command = item
-                dynamic |= command
-                entries.append((size, chars, path.relative_to(project), source))
-                if len(refs) > 128:
-                    problems.add('reference limit')
-                for line, target, optional in refs[:128]:
-                    dest = Path(os.path.abspath(path.parent/target))
-                    if not dest.is_relative_to(project) or any(
-                            p.lower() in SKIP or p.startswith('.codex-detox-') for p in dest.relative_to(project).parts):
-                        problems.add('excluded or external target')
-                        continue
-                    origin = f'{path.relative_to(project)}:{line}'
-                    try:
-                        evidence = evidence_path(project, dest)
-                        if evidence:
-                            skipped.add(evidence)
-                            continue
-                        if not guarded(dest).exists():
-                            if (target in declared or re.search(r'<(?:job|label|run)>', target, re.I)
-                                    or (target == 'WORK.md' and guarded(project/'Jobs').is_dir())):
-                                generated.add(origin)
-                                continue
-                            # Report likely project-relative paths without silently redirecting links.
-                            if path.parent != project and '..' not in Path(target).parts and guarded(project/target).is_file():
-                                if (path, line, target) in rooted:
-                                    dest = project/target
-                                    evidence = evidence_path(project, dest)
-                                    if evidence:
-                                        skipped.add(evidence)
-                                        continue
-                                else:
-                                    ambiguous.add(origin)
-                    except (OSError, ValueError):
-                        problems.add('inaccessible or linked path')
-                        continue
-                    edge = (dest, origin)
-                    if optional:
-                        if inherited:
-                            indirect.add(origin)
-                        options.append(edge)
-                    else:
-                        queue.append(edge)
-            return entries, options, dynamic
+    def resolve(q, p, name, n, link):
+        if not q.is_relative_to(root) or IGNORE.intersection(q.relative_to(root).parts):
+            partial("excluded or external target")
+            return None
+        if q not in files and not link and p.name == "FILES.md" and root / name in files:
+            q = root / name
+        if q not in files:
+            if q.name in outputs or "{" in name:
+                generated.add(f"{relative(p)}:{n}")
+            elif not link and root / name in files:
+                partial("Check project-relative paths")
+            else:
+                partial("Unresolved or excluded route")
+            return None
+        return q
 
-        entries, options, dynamic = expand((root, 'entry'), set())
-        if not entries:
-            continue
-        total = sum(e[0] for e in entries)
-        chars = sum(e[1] for e in entries)
-        detail = [
-            f'{len(entries)} unique files, {total} bytes, {chars} characters, roughly {(chars+3)//4} tokens (characters / 4).',
-            'Static read candidates only. Do not add overlapping routes. Actual loading, caching and billing unknown.',
-        ]
-        if dynamic:
-            detail.append('Command output excluded. Measure trusted summaries separately. No commands executed.')
-        if total >= 8192 or max(e[0] for e in entries) >= 4096:
-            detail.append('Review large required reads. Route maintenance by task and summarize history with freshness checks. Preserve original evidence.')
-        for size, length, name, source in sorted(entries, reverse=True)[:12]:
-            detail.append(f'{name} — {size} bytes, ~{(length+3)//4} tokens via {source}'[:400])
-        if len(entries) > 12:
-            detail.append('Showing 12 largest files.')
-        rows.append(finding('Memory', 'Instruction reading cost' if root.parent == project else
-                            'Nested instruction reading cost', '\n'.join(detail), root))
-        # Each candidate total includes its required descendants and prior route once.
-        base = frozenset(project/e[2] for e in entries)
-        pending = deque((edge, base, chars, ()) for edge in options)
-        branches, visited = [], set()
+    def walk(start, seen, chain):
+        pending = [(start, "")]
+        branches = []
         while pending:
-            edge, inherited, previous, chain = pending.popleft()
-            dest, source = edge
-            if dest in inherited or (dest, inherited) in visited:
+            p, via = pending.pop()
+            if p in seen:
                 continue
-            if len(visited) >= 32:
-                problems.add('conditional route limit')
-                break
-            visited.add((dest, inherited))
-            extra, children, commands = expand(edge, inherited)
-            if not extra:
+            if p.stat().st_size > 262144:
+                partial("File size limit")
                 continue
-            added = sum(e[1] for e in extra)
-            cost = previous + added
-            steps = chain + (str(dest.relative_to(project)),)
-            via = ' → '.join(steps)
-            members = ', '.join(f'{name} via {origin}' for _, _, name, origin in extra[1:])
-            summary = (f'{via} via {source} — {len(extra)} additional file(s), +{added} characters, '
-                       f'~{(cost+3)//4} tokens including ancestors.')
-            if members:
-                summary += ' Includes ' + members
-            if len(steps) > 1:
-                summary += ' Check whether this nested read is needed on the parent route.'
-            if commands:
-                summary += ' Command output excluded.'
-            branches.append((len(steps), cost, summary[:650]))
-            included = inherited.union(project/e[2] for e in extra)
-            pending.extend((child, included, cost, steps) for child in children)
-        if branches:
-            notes = ['Possible paths, not routine reads. Each includes the base once. '
-                     'Do not sum paths. Check conditions at the cited lines. Estimates use characters / 4.']
-            # Keep direct choices visible before expensive combinations of nested paths.
-            ordered = sorted(branches, key=lambda row: (row[0] != 1, -row[1]))
-            notes.extend(line for _, _, line in ordered[:12])
-            if len(branches) > 12:
-                notes.append('Showing 12 largest conditional paths.' if all(x[0] == 1 for x in branches)
-                             else 'Showing 12 paths, direct choices first.')
-            rows.append(finding('Memory', 'Conditional reading paths', '\n'.join(notes), root))
-    if historical_links:
-        locations = ', '.join(f'{file.relative_to(project)}:{line}' for file, line in sorted(historical_links)[:12])
-        rows.append(finding('Memory', 'External historical references',
-                            f'{len(historical_links)} source lines link outside this project into run or archive paths. '
-                            f'Check availability and version binding before relocation. Targets unread. See {locations}', project))
-    if indirect:
-        rows.append(finding('Memory', 'Nested conditional reads',
-                            'Recheck these downstream triggers before loading extra guides. '
-                            'Count each shared guide once per path. See ' + ', '.join(sorted(indirect)[:12]), project))
-    if jobs or skipped:
-        histories = sum(p.name.casefold() == 'history' for p in skipped)
-        rows.append(finding('Memory', 'Markdown job records',
-                            f'{len(jobs)} jobs. WORK.md totals {sum(a for a, _ in jobs.values())} bytes. '
-                            f'Decision ledgers total {sum(b for _, b in jobs.values())} bytes. '
-                            f'Excluded {histories} History folders and {len(skipped)-histories} input, evidence or review context folders. '
-                            'Target a snapshot directly to audit it. '
-                            'Measure List summaries separately from Resume. Reuse retained decisions only on verified matches. '
-                            'Sizes alone do not establish token use.', project))
-    for title, locations in [('Generated job references', generated), ('Check project-relative paths', ambiguous)]:
-        if locations:
-            rows.append(finding('Memory', title, 'Check scope at ' + ', '.join(sorted(locations)[:12]), project))
-    if states:
-        rows.append(run_finding(project, states.values(), finding))
-        if profile_state:
-            rows.append(state_profile(project, states, finding, problems))
-    rows.extend(cli_findings(sources, finding, problems))
-    if problems:
-        rows.append(finding('Memory', 'Partial instruction coverage', ', '.join(sorted(problems)), project))
+            seen[p] = via
+            for n, name, k, link in read(p)[2]:
+                if k == "out":
+                    continue
+                q = Path(os.path.abspath(p.parent / name))
+                q = resolve(q, p, name, n, link)
+                if q is None:
+                    continue
+                location = f"{relative(p)}:{n}"
+                if k == "base":
+                    pending.append((q, location))
+                else:
+                    branches.append((q, location, chain))
+        return branches
+
+    if len(entries) > 32:
+        partial("Root limit")
+    for entry in entries[:32]:
+        seen = {}
+        branches = walk(entry, seen, [])
+        _cost(entry, root, seen, read, relative, emit)
+        _branches(entry, branches, seen, walk, read, relative, emit, partial)
+    if generated:
+        emit("Generated job references", "\n".join(sorted(generated)))
+    if history:
+        emit("External historical references", "\n".join(history))
+    if issues:
+        emit("Partial instruction coverage", "\n".join(sorted(issues)))
     return rows

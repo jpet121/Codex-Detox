@@ -1,146 +1,163 @@
-"""Archive approved copies and reconcile exclusive moves from observations."""
-import os
-import sys
-from pathlib import Path
+from core import (
+    LIMIT,
+    Path,
+    check,
+    close,
+    digest,
+    exclusive_move,
+    fence,
+    guard,
+    json,
+    load,
+    save,
+    text_ok,
+)
+from inventory import bundle, validate_archive
+from local_ops import skill
 
-from core import PERSONAL, guarded, save, load_receipt, exclusive_move, mutation_scope, fence, action_targets, reject_overlaps, append_unique, observe_paths, require_equal, require_items, format_state
-from inventory import bundle, ownership, git_checked, ancestry
-
-# Public compatibility seam retained for original process-exit/failure assertions.
 safe_rename = exclusive_move
-ARCHIVE_MODES={
-    False:dict(stride=1,direction='apply',running='applying',finished='applied',phase='moving',source='source',target='backup'),
-    True:dict(stride=-1,direction='undo',running='restoring',finished='restored',phase='undo-moving',source='backup',target='source')}
 
 
-def observed(action, legacy=False):
-    if not legacy:
-        paths={name:(Path(action.get(name,action.get('recovery'))),action['fingerprint']) for name in ['source','backup']}
-        if action.get('kind')!='skill_backup':
-            paths['keep']=(Path(action['keep']),action['fingerprint'])
-        return observe_paths(paths,bundle,field='fingerprint')
-    paths={name:(Path(action[name]),action['fingerprint']) for name in ['source','backup','keep']}
-    return observe_paths(paths,bundle,field='fingerprint',legacy=True)
-
-
-def validate_location(action, project, run, undo):
-    require_equal(set(action),{'source','backup','keep','fingerprint'},'Invalid archive action fields')
-    source,backup,keep=[guarded(action[k]) for k in ['source','backup','keep']]
-    require_equal((source.parent,keep.parent),(project/'.agents/skills',PERSONAL),'Archive source/retained scope invalid')
-    require_equal(source==keep,False,'Archive source must differ from retained bundle')
-    require_equal(source.name=='codex-detox',False,'Executing kit stays protected')
-    reason,metadata=ownership(source)
-    if not undo:
-        require_equal(reason,'',reason)
-    if undo and metadata is None:
-        root=ancestry(project)[0]
-        if (root/'.git').exists():
-            metadata=guarded(os.fsdecode(git_checked(root,'rev-parse','--absolute-git-dir').stdout.rstrip(b'\r\n')))
-    base=metadata/'codex-detox-backups' if metadata else project/'.codex-detox-backups'
-    require_equal(backup,base/run/source.name,'Archive backup location no longer matches scope')
-
-
-def settle_move(record, key, action, legacy):
-    state=observed(action,legacy)
-    location={('match','absent'):'source',('absent','match'):'backup'}.get((state['source'],state['backup']),'ambiguous')
-    pending=record.get('pending',{})
-    if pending.get('id')==key:
-        require_items(location in {'source','backup'},f'Interrupted move unresolved: {state}')
-        direction=pending['direction']
-        completed_at={'apply':'backup','undo':'source'}
-        if location==completed_at[direction]:
-            append_unique(record[{'apply':'completed','undo':'restored'}[direction]],key)
-        record.pop('pending')
-    if legacy and location=='backup':
-        append_unique(record['completed'],key)
-    return state,location
-
-
-def reconcile_item(record, key, action, observation, undo):
-    state,location=observation
-    if undo:
-        if key not in record['completed']:
-            return False
-        if key in record['restored']:
-            require_equal(location,'source',f'Restored path later changed: {state}')
-            return False
-        if location=='source':
-            append_unique(record.setdefault('already_restored',[]),key)
-            append_unique(record['restored'],key)
-    expected='source'
-    if key in record['completed']:
-        expected='backup'
-    if key in record['restored']:
-        expected='source'
-    require_equal(location,expected,f'Path state differs: {action["source"]}: {format_state(state)}')
-    if not undo:
-        require_equal(state['keep'],'match','Retained bundle changed or unavailable')
-    return {'apply':expected=='source','undo':expected=='backup'}[record['direction']]
-
-
-def archive(folder, audit, ids, token, undo=False, binding=None):
-    path=folder/'receipt.json'
-    project=guarded(audit['project'])
-    actions=audit['actions']
-    reject_overlaps([actions[k] for k in ids])
-    legacy=audit.get('version',1)==1
-    require_equal((project/'.codex-detox.lock').exists(),False,'Earlier operation lock present; inspect its owner before recovery')
-    require_equal((legacy,undo)==(True,False),False,'Legacy records support recovery only')
-    record=load_receipt(path) if path.exists() else dict(
-        ids=ids,
-        plan=[actions[k] for k in ids],
-        confirmation=token,
-        completed=[],
-        restored=[],
-        approval_ref='Explicit caller invocation with exact --confirm; not independent proof of user authority')
-    if binding is not None:
-        record['review_binding']=binding
-    require_equal((record.get('ids'),record.get('confirmation')),(ids,token),'Existing receipt belongs to another plan')
-    require_equal(record.get('format')=='codex-detox-plan-v3',False,'Existing receipt belongs to a mixed plan')
-    if not undo:
-        require_equal(record.get('direction')=='undo',False,'Undo started; new cleanup needs a fresh audit')
-    targets=[project,*action_targets([actions[k] for k in ids],dependencies=True)]
-    with mutation_scope(path,targets):
-        fence(folder,path)
-        perform_archive(folder,audit,ids,record,undo,legacy)
-
-
-def perform_archive(folder, audit, ids, record, undo, legacy):
-    path,project=folder/'receipt.json',Path(audit['project'])
-    mode=ARCHIVE_MODES[undo]
-    ordered=ids[::mode['stride']]
-    record.update(direction=mode['direction'],status=mode['running'])
-    try:
-        for key in ordered:
-            action=audit['actions'][key]
-            validate_location(action,project,folder.name,undo)
-            reconcile_item(record,key,action,settle_move(record,key,action,legacy),undo)
-        save(path,record)
-        for key in ordered:
-            action=audit['actions'][key]
-            validate_location(action,project,folder.name,undo)
-            if not reconcile_item(record,key,action,settle_move(record,key,action,legacy),undo):
+def observed(a, legacy=False):
+    out = {}
+    for key in ("source", "backup", "keep"):
+        p = guard(a[key])
+        try:
+            if not p.exists():
+                out[key] = "absent"
                 continue
-            src,dst=Path(action[mode['source']]),Path(action[mode['target']])
-            guarded(dst.parent).mkdir(parents=True,exist_ok=True,mode=0o700)
-            record['pending']={'id':key,'direction':record['direction']}
-            save(path,record)
-            safe_rename(src,dst)
-            reconcile_item(record,key,action,settle_move(record,key,action,legacy),undo)
-            save(path,record)
-        record['status']=mode['finished']
-    except (ValueError,OSError) as exc:
-        pending=record.get('pending')
-        if pending:
-            try:
-                settle_move(record,pending['id'],audit['actions'][pending['id']],legacy)
-            except (ValueError,OSError):
-                pass  # Preserve unresolved intent; never infer an unobserved move outcome.
-        record.update(status='blocked',error=str(exc))
-        raise
-    finally:
-        record['observed']={k:observed(audit['actions'][k],legacy) for k in ids}
-        save(path,record)
-        print(path)
-        print('Status: '+record['status'],file=sys.stderr)
-        print('\n'.join(map(format_state,record['observed'].values())),file=sys.stderr)
+            out[key] = "match" if bundle(p, legacy) == a["fingerprint"] else "changed"
+        except (OSError, ValueError):
+            out[key] = "changed"
+    return out
+
+
+def _validate_choices(v, choices):
+    for name, key in [("items", "action"), ("comments", "text")]:
+        seen = set()
+        for x in v[name]:
+            i = x["id"]
+            check(i in choices and i not in seen and set(x) == {"id", key})
+            check(x[key] in choices[i] if key == "action" else text_ok(x[key]))
+            seen.add(i)
+
+
+def _move_items(path, r, actions, undo, legacy):
+    ids = r["ids"]
+    for j in reversed(range(len(ids))) if undo else range(len(ids)):
+        x = actions[j]
+        key = ids[j]
+        if undo and key not in r["completed"]:
+            pending = r.get("pending")
+            if isinstance(pending, dict):
+                pending = pending.get("id")
+            if pending != key or not guard(x["recovery"]).exists():
+                continue
+        r["pending"] = key
+        save(path, r)
+        if not undo and key in r["completed"]:
+            check(observed(x) == dict(source="absent", backup="match", keep="match"))
+        else:
+            skill(x, undo, safe_rename, legacy)
+        if undo:
+            r["completed"] = [i for i in r["completed"] if i != key]
+        elif key not in r["completed"]:
+            r["completed"].append(key)
+        r["pending"] = None
+        save(path, r)
+
+
+def _resume(r, ids, token, original, binding, undo):
+    if r:
+        check(r["confirmation"] == token and r["ids"] == ids)
+    else:
+        r = dict(
+            ids=ids,
+            plan=original,
+            approval_ref="Caller must retain separate approval evidence",
+            confirmation=token,
+            review_binding=binding,
+            completed=[],
+            status="ready",
+        )
+    if not undo:
+        if r["status"] == "applied":
+            raise ValueError("Already applied")
+        check(r.get("direction") != "undo" and r["status"] != "restored")
+    elif r["status"] == "restored":
+        return
+    return r
+
+
+def _check_sources(actions):
+    for x in actions:
+        check(observed(x) == dict(source="match", backup="absent", keep="match"))
+
+
+def decode(d, file, audit):
+    v = load(file)
+    check(v["run"] == d.name)
+    if set(v) == {"ids", "run"}:
+        ids = v["ids"]
+        binding = None
+    else:
+        f = load(d / "findings.json")
+        check(set(v) == set("run format findings_revision purpose approval items comments".split()))
+        check(
+            v["approval"] is None
+            and v["purpose"] == "review-selection"
+            and v["format"] == "codex-detox-review-v2"
+        )
+        check(v["findings_revision"] == f["revision"] == digest(f["items"]))
+        choices = {x["id"]: x["actions"] for x in f["items"]}
+        _validate_choices(v, choices)
+        ids = [x["id"] for x in v["items"] if x["action"] == "Archive project copy"]
+        binding = dict(revision=f["revision"], items=v["items"], comments=v["comments"])
+    check(isinstance(ids, list) and len(ids) == len(set(ids)) and set(ids) <= audit["actions"].keys())
+    return ids, binding
+
+
+def _preview(version, actions, binding, token):
+    check(version == 3)
+    _check_sources(actions)
+    effect = "Removes project copies. Personal availability may differ. Retain backups for undo."
+    print(
+        json.dumps(dict(actions=actions, review=binding, effect=effect), ensure_ascii=False, indent=2)
+    )
+    print("Confirmation", token)
+    return
+
+
+def execute(d, args):
+    audit = load(d / "audit.json")
+    version = audit.get("version", 1)
+    path = d / "receipt.json"
+    r = load(path, 8 * LIMIT) if path.exists() else {}
+    undo = args.command == "undo"
+    if undo:
+        ids, binding = r["ids"], r.get("review_binding")
+    else:
+        ids, binding = decode(d, args.selection, audit)
+    original = [audit["actions"][i] for i in ids]
+    check(not (Path(audit["project"]) / ".codex-detox.lock").exists(), "Review older lock")
+    check(len({x["source"] for x in original}) == len(original), "Repeated source")
+    token = digest([d.name, ids, original] + ([binding] if binding else []))
+    actions = [dict(x, kind="archive", recovery=x["backup"]) for x in original]
+    for x in original:
+        validate_archive(x, guard(audit["project"]), d.name)
+    if args.command == "preview":
+        return _preview(version, actions, binding, token)
+    check(ids and args.confirm == token and (undo or version == 3 or (version == 2 and r)))
+    r = _resume(r, ids, token, original, binding, undo)
+    if r is None:
+        return
+    legacy = version == 1
+    if not undo and not path.exists():
+        _check_sources(actions)
+    fence(d, actions, token)
+    r.update(direction="undo" if undo else "apply", status="restoring" if undo else "applying")
+    save(path, r)
+    _move_items(path, r, actions, undo, legacy)
+    r["status"] = "restored" if undo else "applied"
+    save(path, r)
+    close(d, token)
