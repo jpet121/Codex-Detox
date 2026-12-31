@@ -1,0 +1,14 @@
+{
+  "description": "Run a local Codex project audit to find duplicate skills, broken links and costly instruction paths. Review findings in a private HTML report.",
+  "topics": [
+    "codex",
+    "openai-codex",
+    "codex-skills",
+    "agents-md",
+    "configuration-audit",
+    "context-management",
+    "developer-tools",
+    "python",
+    "offline"
+  ]
+}

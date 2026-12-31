@@ -68,7 +68,7 @@ class Brief(unittest.TestCase):
         self.assertNotIn('Same paths', self.read())
 
     def test_summary_checks_current_paths_and_keeps_full_status(self):
-        save(self.folder/'receipt.json', dict(ids=['a'], status='blocked', error='fixture-error'))
+        save(self.folder/'receipt.json', dict(ids=['a'], status='blocked', pending=None, error='fixture-error'))
         save(self.folder/'audit.json', dict(actions={'a': {}}))
         with patch('detox.run_path', return_value=self.folder), patch(
                 'detox.observed', return_value={'source': 'changed'}) as observe:
@@ -78,5 +78,41 @@ class Brief(unittest.TestCase):
                     status('run', summary)
                 self.assertIn('changed', output.getvalue())
                 self.assertIn('blocked', output.getvalue())
+                if summary:
+                    self.assertIn("pending/error fields ['error']", output.getvalue())
                 self.assertEqual('fixture-error' in output.getvalue(), not summary)
             self.assertEqual(observe.call_count, 2)
+
+
+class AppendIntegrity(unittest.TestCase):
+    import test_repocheck as fixtures
+    base = fixtures.ReportRegression
+    setUp, cli, observe, records = base.setUp, base.cli, base.observe, base.records
+
+    def test_append_requires_current_digest(self):
+        self.observe('first')
+        path = self.folder/'findings.json'
+        original = path.read_bytes()
+        changed = json.loads(original)
+        changed['items'][0]['detail'] += ' changed outside publication'
+        notes = self.root/'annotation.json'
+        notes.write_text(json.dumps([dict(area='Skills',title='Review',detail='Additional information')]))
+        for operation in ('annotate','observe'):
+            with self.subTest(operation=operation):
+                path.write_text(json.dumps(changed))
+                before = self.records()
+                if operation == 'annotate':
+                    result = self.cli('detox','annotate','--run',self.run,'--notes',notes,ok=False)
+                else:
+                    result = self.observe('second',ok=False)
+                self.assertIn('Inconsistent findings revision',result.stderr)
+                self.assertEqual(self.records(),before)
+        path.write_bytes(original)
+        self.cli('detox','annotate','--run',self.run,'--notes',notes)
+        annotated = json.loads(path.read_bytes())
+        self.assertNotEqual(annotated['revision'],changed['revision'])
+        self.assertEqual(annotated['revision'],digest(annotated['items']))
+        self.observe('third')
+        observed = json.loads(path.read_bytes())
+        self.assertNotEqual(observed['revision'],annotated['revision'])
+        self.assertEqual(observed['revision'],digest(observed['items']))

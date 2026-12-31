@@ -381,6 +381,23 @@ else:sys.exit(5)
         notes.write_text(json.dumps([payload]));self.cli('detox','observe','--run',self.run,'--notes',notes)
         self.assertEqual(json.loads((self.folder/'observations.json').read_text())[0]['origin'],'export')
 
+    def test_generated_recovery_overlap(self):
+        edit = self.edit()
+        spec = self.root/'collision.json'
+        for index in (0,1):
+            create = self.edit(f'.codex-detox-recovery-{self.run}-{index}','create')
+            actions = [edit,create] if index==0 else [create,edit]
+            spec.write_text(json.dumps(dict(actions=actions,comments=[])))
+            failure = self.cli('workflow','preview','--run',self.run,'--spec',spec,ok=False)
+            self.assertIn('Overlapping targets',failure.stderr)
+            self.assertFalse((self.folder/'plan.json').exists())
+        self.plan(edit,self.edit('sibling.md','create'))
+        self.step()
+        self.step()
+        self.assertTrue((self.project/'sibling.md').is_file())
+        self.step('undo')
+        self.assertFalse((self.project/'sibling.md').exists())
+
     def test_create_collision_and_overlap_rejected(self):
         create=self.edit('new.md','create');self.plan(create)
         (self.project/'new.md').write_text('Unrelated new occupant')

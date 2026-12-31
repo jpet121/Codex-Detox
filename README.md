@@ -1,31 +1,29 @@
 # Codex Detox
 
-Find duplicate skills, broken links and costly instruction paths in a Codex project. Review the findings in a private HTML report before changing anything.
+Run a local Codex project audit to find duplicate skills, broken links and costly instruction paths. Review findings in a private HTML report.
 
-## Run a read-only audit
+## What it does
 
-Use Python 3.11 or later and Git. Download the [latest release](https://github.com/jpet121/Codex-Detox/releases/latest) and open the `codex-detox` folder.
+Compare complete skill folders and trace linked instructions before deciding what to keep.
 
-Replace the example path with the absolute path to your project.
+If you use Codex across projects, check which skills are shared and which are specific to one project. A project can have two skills with the same name but different files, or a short instruction that pulls in several long guides.
 
-```sh
-python -B scripts/detox.py scan --project "/absolute/path/to/project"
-```
+## Quick start
 
-Open the printed path in your browser. The scan writes its report under `CODEX_HOME/detox-runs`, outside the project. Keep that folder private.
+Install Python 3.11 or later and Git. Download the [latest release](https://github.com/jpet121/Codex-Detox/releases/latest), extract it and open a terminal in the `codex-detox` folder.
 
-The scanner reads project and personal configuration. It checks linked guides, compares complete skill bundles and estimates reading costs. It cannot establish live account permissions or usage from local files.
+1. Choose the absolute path to the project you want to inspect. Keep `CODEX_HOME` outside that project.
+2. Run `python -B scripts/detox.py scan --project "/absolute/path/to/project"` with your project path. On Linux, use `python3` if needed.
+3. Open the printed report path in a browser. Filter by area or folder and check the evidence for each finding.
 
-## Review a change
+## Check the result
 
-1. Filter the report by area or folder. Nothing starts selected.
-2. Export a review. It includes comments on unchecked items.
-3. Preview the exact changes and recovery locations before approving them. Undo requires separate approval.
+The scan leaves the project unchanged. Keep the report and receipts under `$CODEX_HOME/detox-runs` private. Nothing starts selected. Export your review to include selected actions and all comments, even on unchecked items. Preview the exact changes and recovery locations before approving anything. Undo requires separate approval.
 
-**Upgrading from v1?** Finish or undo existing plans with the version that created them. Version 2 uses a new mixed-plan format. Keep the previous kit, receipts and recovery files.
+## Limitations
 
-[Use with Codex](codex-detox/START_HERE.md) · [Commands and recovery](codex-detox/references/commands.md) · [Reading cost diagnostics](codex-detox/references/diagnostics.md)
+The scan also checks personal settings and ancestor folders. Local files cannot prove live account access or actual usage. Reading costs are estimates. Version 3 uses a different plan format. Finish or undo previous plans with the version that created them. Keep the old kit, receipts and recovery files.
 
-## Try a disposable example
+## Next steps
 
-From the same folder, run `python -B scripts/demo.py`. It creates two sample skills, archives one and verifies its restoration. Use a temporary directory outside Git.
+Try a disposable example with `python -B scripts/demo.py` from the same folder. It creates two sample skills, archives one and checks its restoration. Use a temporary directory outside Git. [Use Detox with Codex](codex-detox/START_HERE.md) · [Commands and recovery](codex-detox/references/commands.md) · [Reading costs](codex-detox/references/diagnostics.md)

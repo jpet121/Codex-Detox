@@ -47,6 +47,17 @@ class Routes(unittest.TestCase):
         self.assertNotIn('historyhistory', detail)
         self.assertTrue({'Nested instruction reading cost','Nested skill'} <= {r['title'] for r in rows})
 
+    def test_mixed_negation(self):
+        size = self.write('AGENTS.md','You must read Base.md, but do not read Archive.md.')
+        size += self.write('Base.md','Read Child.md.')
+        size += self.write('Child.md','Child')
+        self.write('Archive.md','Ignored')
+        detail = next(row['detail'] for row in self.rows() if row['title']=='Instruction reading cost')
+        self.assertIn(f'3 unique files, {size} bytes, {size} characters', detail)
+        self.assertNotIn('Archive.md',detail)
+        self.assertEqual(list(directives('Do not read Archive.md, but read Base.md.')),[(1,'Base.md')])
+        self.assertEqual(list(directives('If blocked, read Base.md, but never read Archive.md.')),[])
+
     def test_cycles_links_and_commands(self):
         self.write('AGENTS.md', 'Read [a](<with spaces.md#part>) and `b.md`.\nAlways run fake')
         self.write('with spaces.md','Read AGENTS.md')
