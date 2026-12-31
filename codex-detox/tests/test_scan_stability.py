@@ -1,4 +1,5 @@
 """Boundary contracts for scanner work, evidence and coverage."""
+import errno
 import json
 import os
 import sys
@@ -91,7 +92,12 @@ Read [External](../outside.md "private")."""
     def test_byte_path(self):
         for parent in (self.project, self.project/'.agents/skills'):
             path = parent/os.fsdecode(b'bad\xff')
-            path.mkdir(parents=True)
+            try:
+                path.mkdir(parents=True)
+            except OSError as exc:
+                if exc.errno == errno.EILSEQ:
+                    self.skipTest('Filesystem rejects non-UTF-8 filenames')
+                raise
             (path/'SKILL.md').write_text('x')
         (self.project/'AGENTS.md').write_text('[missing](gone.md)')
         folder = self.rescan()
