@@ -1,7 +1,6 @@
 """Archive approvals before and after durable move intent."""
 import json
 import unittest
-from pathlib import Path
 
 import test_full_review as fixtures
 
